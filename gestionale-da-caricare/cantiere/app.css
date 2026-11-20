@@ -137,3 +137,20 @@ textarea { min-height: 140px; resize: vertical; line-height: 1.45; }
 .avviso { pointer-events: auto; max-width: 520px; width: 100%; background: var(--nero); color: #fff; border-radius: 12px; padding: 12px 14px; font-size: 14.5px; display: flex; align-items: center; gap: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
 .avviso.errore { background: var(--rosso-scuro); }
 .avviso button { margin-left: auto; background: none; border: 1px solid #fff; border-radius: 8px; color: #fff; font-weight: 700; min-height: 36px; padding: 0 12px; }
+
+/* ---------- Squadra, documenti, GPS ---------- */
+.lista li.sezione { min-height: 0; padding: 9px 14px; background: var(--fondo); font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--grigio); }
+.lista li.piede { min-height: 0; justify-content: center; padding: 6px; }
+.btn.testo { background: none; border: none; color: var(--rosso); font-weight: 700; padding: 8px; }
+.stato.scaduto { color: var(--rosso); font-weight: 700; }
+.stato.attenzione { color: #8A5A00; font-weight: 600; }
+.lista li.riga-scaduta { background: #FFF7F8; box-shadow: inset 4px 0 0 var(--rosso); }
+.capo { display: inline-block; margin-left: 4px; padding: 1px 7px; border-radius: 999px; background: var(--nero); color: #fff; font-size: 11px; font-weight: 700; vertical-align: 2px; }
+.contatore.rosso b { color: var(--rosso); }
+.tassello.allarme { border-color: #F1A9B4; background: #FFF7F8; }
+.tassello.allarme::after { content: "!"; position: absolute; top: 7px; right: 8px; width: 20px; height: 20px; border-radius: 10px; background: var(--rosso); color: #fff; font-size: 13px; font-weight: 800; display: grid; place-items: center; }
+.gps-stato { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: var(--grigio); }
+.gps-stato i { width: 9px; height: 9px; border-radius: 5px; background: #9A9A9A; }
+.gps-stato.mov { color: var(--verde); } .gps-stato.mov i { background: #2FB35A; }
+.gps-stato.fermo { color: #8A5A00; } .gps-stato.fermo i { background: #E0A100; }
+a.btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }

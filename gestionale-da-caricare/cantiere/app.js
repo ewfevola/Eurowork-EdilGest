@@ -86,6 +86,9 @@
     foto: '<path d="M3 8a2 2 0 0 1 2-2h2.5l1.5-2h6l1.5 2H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="4"/>',
     documenti: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
     spese: '<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h3"/>',
+    squadra: '<circle cx="8" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M2.5 20a5.5 5.5 0 0 1 11 0"/><path d="M14 20a4 4 0 0 1 7.5-2"/>',
+    posizioni: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+    caricadoc: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 18v-6M9 15l3-3 3 3"/>',
     note: '<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
     cantiere: '<path d="M3 21h18"/><path d="M5 21v-4a7 7 0 0 1 14 0v4"/><path d="M12 10V7"/><path d="M9 7h6"/>',
     giu: '<path d="M6 9l6 6 6-6"/>',
@@ -100,6 +103,7 @@
   // ---------- Stato dell'app ----------
   const S = {
     profilo: null, cantieri: [], lavoratori: [], mezzi: [],
+    squadre: [], docScad: [], gps: [], docPer: null,
     cantiereId: null, giorno: null,
     giornale: null, timb: [], oreMezzi: [], docs: [],
     offline: false
@@ -189,6 +193,7 @@
       // I cantieri di cui sono responsabile vengono per primi.
       S.cantieri = [...cantieri].sort((a, b) => (b.responsabile_id === p.id) - (a.responsabile_id === p.id) || a.nome.localeCompare(b.nome));
       S.lavoratori = lavoratori; S.mezzi = mezzi;
+      await caricaSquadre();
       const salvato = Number(memo.leggi('cantiere'));
       S.cantiereId = (S.cantieri.find(c => c.id === salvato) || S.cantieri[0] || {}).id || null;
       S.giorno = oggi();
@@ -201,6 +206,16 @@
       $('#b-riprova').onclick = entra;
       $('#b-esci').onclick = async () => { await db.esci(); accesso(); };
     }
+  }
+
+  // Squadre, scadenze dei documenti e posizione dei mezzi: le manda il gestionale dell'ufficio.
+  const facoltativo = (k, f) => conCopia(k, f).catch(e => { if (e && e.codice === 'sessione') throw e; return memo.leggi('copia:' + k) || []; });
+  async function caricaSquadre() {
+    const [sq, dc] = await Promise.all([
+      facoltativo('squadre', () => db.lista('squadre_cantiere', { sel: 'cantiere_id,lavoratore_id,caposquadra' })),
+      facoltativo('docscad', () => db.lista('documenti_scadenze', { sel: 'lavoratore_id,tipo,rilasciato_il,scadenza' }))
+    ]);
+    S.squadre = sq; S.docScad = dc;
   }
 
   // Dati della giornata scelta, per il cantiere scelto.
@@ -216,8 +231,31 @@
     S.giornale = gior[0] || null; S.timb = timb; S.oreMezzi = ore; S.docs = docs;
   }
   async function ricarica(avvisa = true) {
-    try { await caricaGiornata(); disegna(); if (avvisa) avviso(S.offline ? 'Senza rete: mostro gli ultimi dati salvati' : 'Dati aggiornati'); }
+    try { await Promise.all([caricaGiornata(), caricaSquadre()]); disegna(); if (avvisa) avviso(S.offline ? 'Senza rete: mostro gli ultimi dati salvati' : 'Dati aggiornati'); }
     catch (e) { errore(e); }
+  }
+
+  // ---------- Squadra e documenti ----------
+  const inSquadra = id => S.squadre.some(q => q.cantiere_id === S.cantiereId && q.lavoratore_id === id);
+  const squadraQui = () => S.lavoratori.filter(l => inSquadra(l.id));
+  const capo = id => S.squadre.some(q => q.cantiere_id === S.cantiereId && q.lavoratore_id === id && q.caposquadra);
+  const giorniA = d => Math.round((new Date(d + 'T12:00:00Z') - new Date(oggi() + 'T12:00:00Z')) / 864e5);
+  // per ogni tipo vale l'ultimo documento caricato
+  function documentiDi(id) {
+    const per = new Map();
+    for (const d of S.docScad) if (d.lavoratore_id === id) {
+      const k = d.scadenza || d.rilasciato_il || '', v = per.get(d.tipo);
+      if (!v || k > (v.scadenza || v.rilasciato_il || '')) per.set(d.tipo, d);
+    }
+    const lista = [...per.values()].filter(d => d.scadenza).map(d => ({ tipo: d.tipo, scadenza: d.scadenza, giorni: giorniA(d.scadenza) }));
+    return { scaduti: lista.filter(d => d.giorni < 0), presto: lista.filter(d => d.giorni >= 0 && d.giorni <= 30), tutti: [...per.values()] };
+  }
+  const nomiDoc = a => a.map(d => d.tipo).join(', ');
+  function badgeDoc(id) {
+    const d = documentiDi(id);
+    if (d.scaduti.length) return `<span class="stato scaduto">⚠ Scaduto: ${esc(nomiDoc(d.scaduti))}</span>`;
+    if (d.presto.length) return `<span class="stato attenzione">Scade presto: ${esc(d.presto.map(x => `${x.tipo} (${fmt.data(x.scadenza)})`).join(', '))}</span>`;
+    return '';
   }
 
   // ---------- Calcoli ----------
@@ -257,6 +295,12 @@
     { k: 'documenti', t: 'DDT e documenti', s: () => altriDoc().length ? { ok: true, x: `${altriDoc().length} file` } : { x: 'Bolle, verbali' } },
     { k: 'spese', t: 'Spese', s: () => spese().length ? { ok: true, x: fmt.euro(spese().reduce((a, d) => a + importoSpesa(d), 0)) } : { x: 'Scontrini' } },
     { k: 'note', t: 'Note e problemi', s: () => gv('note') ? { ok: true, x: 'Scritte' } : { x: 'Visite, guasti' } }
+  ];
+
+  const ALTRI = [
+    { k: 'squadra', t: 'Squadra e documenti', s: () => { const sq = squadraQui(), n = sq.filter(l => documentiDi(l.id).scaduti.length).length; return n ? { allarme: true, x: `${n} con documenti scaduti` } : { x: sq.length ? `${sq.length} ${sq.length === 1 ? 'persona' : 'persone'}` : 'Chi lavora qui' }; } },
+    { k: 'posizioni', t: 'Dove sono i mezzi', s: () => ({ x: 'Posizione GPS' }) },
+    { k: 'caricadoc', t: 'Documento dipendente', s: () => ({ x: 'Foto, letta da sola' }) }
   ];
 
   function disegna() {
@@ -311,6 +355,9 @@
           ${S.installa ? '<button id="b-installa">Installa</button>' : ''}<button id="b-chiudi-installa" aria-label="Chiudi">✕</button></div>` : ''}
         ${c ? `<div class="titoletto"><h2>Rapportino del giorno</h2><span class="nota">${fatti} di ${MODULI.length} compilati</span></div>
         <div class="griglia">${MODULI.map(m => { const s = m.s(); return `<button class="tassello ${s.ok ? 'fatto' : ''}" data-vai="${m.k}">
+          ${svg(ICONE[m.k])}<b>${esc(m.t)}</b><small>${esc(s.x)}</small></button>`; }).join('')}</div>
+        <div class="titoletto"><h2>Squadra e mezzi</h2></div>
+        <div class="griglia">${ALTRI.map(m => { const s = m.s(); return `<button class="tassello ${s.allarme ? 'allarme' : ''}" data-vai="${m.k}">
           ${svg(ICONE[m.k])}<b>${esc(m.t)}</b><small>${esc(s.x)}</small></button>`; }).join('')}</div>
         <div class="azioni-home">
           <button class="btn rosso grande" data-vai="riepilogo">Riepilogo e invio all'ufficio</button>
@@ -382,8 +429,8 @@
     const el = pagina('Presenze', `
       ${eOggi() ? '' : '<p class="sola-lettura">Le presenze si timbrano solo nel giorno stesso. Qui vedi quelle registrate. Per correzioni chiedi all\'ufficio.</p>'}
       <div class="contatori"><div class="contatore"><b id="n-dentro">0</b><span>in cantiere adesso</span></div>
-        <div class="contatore"><b>${S.lavoratori.length}</b><span>lavoratori in elenco</span></div></div>
-      ${eOggi() ? `<div class="carica"><button class="btn vuoto" id="b-tutti-entrata">Entrata a tutti</button><button class="btn vuoto" id="b-tutti-uscita">Uscita a tutti</button></div>
+        <div class="contatore"><b>${squadraQui().length || S.lavoratori.length}</b><span>${squadraQui().length ? 'nella squadra' : 'lavoratori in elenco'}</span></div></div>
+      ${eOggi() ? `<div class="carica"><button class="btn vuoto" id="b-tutti-entrata">Entrata ${squadraQui().length ? 'alla squadra' : 'a tutti'}</button><button class="btn vuoto" id="b-tutti-uscita">Uscita a tutti</button></div>
         <div class="campo"><label for="p-cerca">Cerca lavoratore</label><input id="p-cerca" type="search" placeholder="Cognome o nome" autocomplete="off"></div>
         <ul class="lista" id="p-lista"></ul>` : '<div id="p-turni"></div>'}`);
 
@@ -403,21 +450,32 @@
       lista(); aggiornaConteggio();
     }
 
+    let tutti = false;
     function lista() {
       const q = ($('#p-cerca', el).value || '').trim().toLowerCase();
-      const vis = S.lavoratori.filter(l => !q || `${l.cognome} ${l.nome} ${l.nome} ${l.cognome}`.toLowerCase().includes(q));
+      const trova = l => !q || `${l.cognome} ${l.nome} ${l.nome} ${l.cognome}`.toLowerCase().includes(q);
       const ul = $('#p-lista', el);
       if (!S.lavoratori.length) { ul.innerHTML = '<li class="vuota">Nessun lavoratore. L\'ufficio li aggiunge nel gestionale, sezione Personale.</li>'; return; }
-      if (!vis.length) { ul.innerHTML = `<li class="vuota">Nessuno corrisponde a "${esc(q)}".</li>`; return; }
-      ul.innerHTML = vis.map(l => {
+      // prima la squadra del cantiere, poi (cercando o con "mostra tutti") gli altri; chi è entrato qui resta sempre in vista
+      const squadra = S.lavoratori.filter(l => inSquadra(l.id) && trova(l));
+      const conSquadra = squadraQui().length > 0;
+      const altri = S.lavoratori.filter(l => !inSquadra(l.id) && trova(l) && (!conSquadra || q || tutti || (ultima(l.id) && ultima(l.id).cantiere_id === S.cantiereId)));
+      if (!squadra.length && !altri.length) { ul.innerHTML = `<li class="vuota">${q ? `Nessuno corrisponde a "${esc(q)}".` : 'Nessuno.'}</li>`; }
+      else ul.innerHTML = (conSquadra && squadra.length ? `<li class="sezione">Squadra di questo cantiere</li>` : '') + squadra.map(riga).join('')
+        + (conSquadra && altri.length ? `<li class="sezione">Altri dipendenti</li>` : '') + altri.map(riga).join('');
+      if (conSquadra && !q) ul.insertAdjacentHTML('beforeend', `<li class="piede"><button class="btn testo" id="p-tutti">${tutti ? 'Mostra solo la squadra' : 'Mostra anche gli altri dipendenti'}</button></li>`);
+      const bt = $('#p-tutti', el); if (bt) bt.onclick = () => { tutti = !tutti; lista(); };
+    }
+    function riga(l) {
+      {
         const u = ultima(l.id), dentro = u && u.tipo === 'entrata', altrove = dentro && u.cantiere_id !== S.cantiereId;
         let st = '<span class="stato">Non ancora entrato oggi</span>';
         if (dentro) st = `<span class="stato ${altrove ? '' : 'dentro'}">Entrato alle ${esc(u.ora_locale)}${altrove ? ' · ' + esc(u.cantiere) : ''}</span>`;
         else if (u) st = `<span class="stato">Uscito alle ${esc(u.ora_locale)}</span>`;
         const tipo = dentro && !altrove ? 'uscita' : 'entrata';
-        return `<li><div class="chi"><b>${esc(l.cognome)} ${esc(l.nome)}</b>${l.qualifica ? `<span class="stato">${esc(l.qualifica)}</span>` : ''}${st}</div>
+        return `<li><div class="chi"><b>${esc(l.cognome)} ${esc(l.nome)}${capo(l.id) ? ' <span class="capo">caposquadra</span>' : ''}</b>${l.mansione || l.qualifica ? `<span class="stato">${esc(l.mansione || l.qualifica)}</span>` : ''}${st}${badgeDoc(l.id)}</div>
           <button class="btn ${tipo === 'uscita' ? 'vuoto' : 'rosso'} piccolo" data-lav="${l.id}" data-tipo="${tipo}">${tipo === 'entrata' ? 'Entrata' : 'Uscita'}</button></li>`;
-      }).join('');
+      }
     }
 
     async function timbra(righe, messaggio) {
@@ -440,14 +498,19 @@
       const l = S.lavoratori.find(x => x.id === id), u = ultima(id);
       if (tipo === 'entrata' && u && u.tipo === 'entrata' && u.cantiere_id !== S.cantiereId &&
           !await conferma(`${l.cognome} ${l.nome} risulta entrato in ${u.cantiere}. Registrare l'entrata qui?`, 'Registra entrata')) return;
+      const sc = documentiDi(id).scaduti;
+      if (tipo === 'entrata' && sc.length && !await conferma(`Attenzione: ${l.cognome} ${l.nome} ha documenti scaduti (${sc.map(d => d.tipo + ' dal ' + fmt.data(d.scadenza)).join(', ')}). Non dovrebbe lavorare finché non sono rinnovati. Registrare comunque l'entrata?`, 'Sì, registra lo stesso')) return;
+      if (tipo === 'entrata' && squadraQui().length && !inSquadra(id) && !await conferma(`${l.cognome} ${l.nome} non è nella squadra di questo cantiere. Registrare l'entrata qui?`, 'Registra entrata')) return;
       b.disabled = true;
       try { await timbra([{ lavoratore_id: id, cantiere_id: S.cantiereId, tipo }], r => `${tipo === 'entrata' ? 'Entrata' : 'Uscita'} di ${l.cognome} ${l.nome} alle ${fmt.ora(r.ora)}`); }
       catch (err) { b.disabled = false; errore(err); }
     });
     $('#b-tutti-entrata', el).onclick = async () => {
-      const da = S.lavoratori.filter(l => { const u = ultima(l.id); return !u || u.tipo === 'uscita'; });
-      if (!da.length) return avviso('Sono già tutti entrati.');
-      if (!await conferma(`Registrare l'entrata di ${da.length} lavoratori in questo cantiere, adesso?`, 'Registra entrate')) return;
+      const base = squadraQui().length ? squadraQui() : S.lavoratori;
+      const fuori = base.filter(l => { const u = ultima(l.id); return !u || u.tipo === 'uscita'; });
+      const bloccati = fuori.filter(l => documentiDi(l.id).scaduti.length), da = fuori.filter(l => !documentiDi(l.id).scaduti.length);
+      if (!da.length) return avviso(bloccati.length ? 'Chi manca ha documenti scaduti: registralo uno per uno se deve lavorare.' : 'Sono già tutti entrati.', { durata: 6000 });
+      if (!await conferma(`Registrare l'entrata di ${da.length} ${da.length === 1 ? 'lavoratore' : 'lavoratori'} in questo cantiere, adesso?${bloccati.length ? ` Esclusi perché hanno documenti scaduti: ${bloccati.map(l => l.cognome + ' ' + l.nome).join(', ')}.` : ''}`, 'Registra entrate')) return;
       try { await timbra(da.map(l => ({ lavoratore_id: l.id, cantiere_id: S.cantiereId, tipo: 'entrata' })), r => `${da.length} entrate registrate alle ${fmt.ora(r.ora)}`); } catch (e) { errore(e); }
     };
     $('#b-tutti-uscita', el).onclick = async () => {
@@ -703,12 +766,168 @@
     };
   }
 
+  // ---------- Squadra del cantiere e documenti dei dipendenti ----------
+  function squadraPagina() {
+    const sq = squadraQui(), elenco = sq.length ? sq : S.lavoratori;
+    const ordinati = [...elenco].sort((a, b) => (documentiDi(b.id).scaduti.length - documentiDi(a.id).scaduti.length) || (capo(b.id) - capo(a.id)) || `${a.cognome} ${a.nome}`.localeCompare(`${b.cognome} ${b.nome}`));
+    const conScaduti = elenco.filter(l => documentiDi(l.id).scaduti.length).length;
+    const el = pagina('Squadra e documenti', `
+      ${sq.length ? '' : '<p class="sola-lettura">L\'ufficio non ha ancora composto la squadra di questo cantiere: vedi tutti i dipendenti.</p>'}
+      <div class="contatori"><div class="contatore"><b>${elenco.length}</b><span>${sq.length ? 'nella squadra' : 'dipendenti'}</span></div>
+        <div class="contatore ${conScaduti ? 'rosso' : ''}"><b>${conScaduti}</b><span>con documenti scaduti</span></div></div>
+      ${conScaduti ? '<p class="nota">Chi ha documenti scaduti (visita medica, formazione, patentini…) non dovrebbe lavorare finché non li rinnova. Avvisa l\'ufficio o carica il documento nuovo.</p>' : ''}
+      <ul class="lista">${ordinati.map(l => { const d = documentiDi(l.id); return `<li class="${d.scaduti.length ? 'riga-scaduta' : ''}"><div class="chi">
+          <b>${esc(l.cognome)} ${esc(l.nome)}${capo(l.id) ? ' <span class="capo">caposquadra</span>' : ''}</b>
+          ${l.mansione || l.qualifica ? `<span class="stato">${esc(l.mansione || l.qualifica)}</span>` : ''}
+          ${badgeDoc(l.id) || (d.tutti.length ? '<span class="stato dentro">Documenti in regola</span>' : '<span class="stato">Nessun documento registrato</span>')}</div>
+          <button class="btn vuoto piccolo" data-doc="${l.id}">Carica</button></li>`; }).join('') || '<li class="vuota">Nessun dipendente.</li>'}</ul>
+      <p class="nota">Le scadenze arrivano dal gestionale dell'ufficio. Il documento che carichi arriva in ufficio e aggiorna le scadenze.</p>`);
+    $$('[data-doc]', el).forEach(b => b.onclick = () => { S.docPer = Number(b.dataset.doc); location.hash = 'caricadoc'; });
+  }
+
+  // ---------- Dove sono i mezzi (GPS SafeFleet, tramite il gestionale) ----------
+  const minuti = v => v ? (Date.now() - new Date(v)) / 6e4 : Infinity;
+  function durata(v) { const m = minuti(v); if (m < 60) return Math.max(1, Math.round(m)) + ' min'; if (m < 48 * 60) return Math.round(m / 60) + ' ore'; return Math.round(m / 1440) + ' giorni'; }
+  function statoMezzo(p) {
+    if (!p || p.lat == null) return { classe: 'nessuno', testo: 'Nessuna posizione' };
+    const contatto = p.contatto_il || p.rilevato_il || p.aggiornato_il;
+    if (Number(p.velocita) > 3 && minuti(contatto) <= 60) return { classe: 'mov', testo: `In movimento · ${Math.round(p.velocita)} km/h` };
+    const da = p.rilevato_il && minuti(p.rilevato_il) >= 5 ? ' da ' + durata(p.rilevato_il) : '';
+    if (minuti(contatto) > 60) return { classe: 'vecchio', testo: `Fermo${da} · ultima posizione nota` };
+    return { classe: 'fermo', testo: 'Fermo' + da };
+  }
+  const distanzaKm = (a, b, c, d) => { const r = Math.PI / 180, x = (d - b) * r * Math.cos((a + c) / 2 * r), y = (c - a) * r; return Math.sqrt(x * x + y * y) * 6371; };
+  async function posizioniPagina() {
+    const el = pagina('Dove sono i mezzi', '<div class="caricamento" style="padding:30px 0">Carico le posizioni…</div>');
+    try { S.gps = await facoltativo('gps', () => db.lista('mezzi_gps', { sel: 'mezzo_id,lat,lng,velocita,stato,rilevato_il,contatto_il,indirizzo,aggiornato_il' })); } catch (e) { return errore(e); }
+    let io = null, cerca = '';
+    const disegnaGps = () => {
+      const perMezzo = new Map(S.gps.map(g => [g.mezzo_id, g]));
+      let righe = S.mezzi.map(m => ({ m, p: perMezzo.get(m.id) })).filter(x => x.p && x.p.lat != null);
+      const q = cerca.trim().toLowerCase();
+      if (q) righe = righe.filter(x => `${x.m.nome} ${x.m.targa || ''} ${x.p.indirizzo || ''}`.toLowerCase().includes(q));
+      if (io) righe.forEach(x => { x.km = distanzaKm(io.lat, io.lng, x.p.lat, x.p.lng); });
+      righe.sort((a, b) => io ? a.km - b.km : a.m.nome.localeCompare(b.m.nome));
+      const senza = S.mezzi.filter(m => m.tipo !== 'attrezzatura' && !(perMezzo.get(m.id) && perMezzo.get(m.id).lat != null)).length;
+      $('#g-lista', el).innerHTML = righe.length ? righe.map(({ m, p, km }) => { const st = statoMezzo(p); return `<li><div class="chi">
+          <b>${esc(m.nome)}${m.targa ? ` <span class="stato">${esc(m.targa)}</span>` : ''}</b>
+          <span class="gps-stato ${st.classe}"><i></i>${esc(st.testo)}</span>
+          ${p.indirizzo ? `<span class="stato">📍 ${esc(p.indirizzo)}</span>` : ''}
+          <span class="stato">Rilevato ${esc(durata(p.rilevato_il || p.aggiornato_il))} fa${km != null ? ` · a ${km < 1 ? Math.round(km * 1000) + ' m' : km.toLocaleString('it-IT', { maximumFractionDigits: 1 }) + ' km'} da te` : ''}</span></div>
+          <a class="btn vuoto piccolo" href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}" target="_blank" rel="noopener">Mappa</a></li>`; }).join('')
+        : `<li class="vuota">${q ? 'Nessun mezzo corrisponde.' : 'Nessuna posizione: l\'ufficio deve collegare il GPS (SafeFleet) nel gestionale.'}</li>`;
+      $('#g-nota', el).textContent = senza ? `${senza} mezzi senza GPS non compaiono.` : '';
+    };
+    el.innerHTML = `<div class="carica"><button class="btn vuoto" id="g-vicini">Ordina per distanza da me</button><button class="btn vuoto" id="g-agg">${svg(ICONE.aggiorna, 18)} Aggiorna</button></div>
+      <div class="campo"><label for="g-cerca">Cerca mezzo</label><input id="g-cerca" type="search" placeholder="Nome, targa o luogo" autocomplete="off"></div>
+      <ul class="lista" id="g-lista"></ul><p class="nota" id="g-nota"></p>
+      <p class="nota">Posizioni dal GPS SafeFleet, aggiornate dal gestionale dell'ufficio circa ogni minuto. "Mappa" apre Google Maps sul punto.</p>`;
+    disegnaGps();
+    $('#g-cerca', el).oninput = e => { cerca = e.target.value; disegnaGps(); };
+    $('#g-agg', el).onclick = () => posizioniPagina();
+    $('#g-vicini', el).onclick = () => {
+      if (!navigator.geolocation) return avviso('Questo telefono non dà la posizione.', { errore: true });
+      const b = $('#g-vicini', el); b.disabled = true; b.textContent = 'Rilevo la tua posizione…';
+      navigator.geolocation.getCurrentPosition(pos => { io = { lat: pos.coords.latitude, lng: pos.coords.longitude }; b.textContent = 'Ordinati per distanza'; disegnaGps(); },
+        () => { b.disabled = false; b.textContent = 'Ordina per distanza da me'; avviso('Posizione non disponibile.', { errore: true }); }, { timeout: 15000, maximumAge: 300000 });
+    };
+  }
+
+  // ---------- Carica un documento di un dipendente (letto da solo, gratis) ----------
+  const TIPI_PERSONALI = ["Carta d'identità", 'Patente di guida', 'Permesso di soggiorno', 'Tessera sanitaria / codice fiscale'];
+  const tipiDoc = () => [...new Set([...TIPI_PERSONALI, ...((window.App && App.TIPI_GRIGLIA) || ['UNILAV', 'Visita medica (idoneità)', 'Formazione art. 37 (rischio alto)']), 'Altro'])];
+  // lettura delle foto sul telefono (Tesseract, gratuito): la prima volta scarica il dizionario italiano, poi resta sul telefono
+  let tesseract = null;
+  function caricaTesseract() {
+    if (window.Tesseract) return Promise.resolve(window.Tesseract);
+    if (tesseract) return tesseract;
+    tesseract = new Promise((ok, ko) => {
+      const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+      sc.onload = () => ok(window.Tesseract); sc.onerror = () => { tesseract = null; ko(new Error('Lettore di testo non scaricato: serve internet.')); };
+      document.head.appendChild(sc);
+    });
+    return tesseract;
+  }
+  if (window.App) App.ocrFoto = async blob => {
+    const T = await caricaTesseract();
+    const w = await T.createWorker('ita');
+    try { const r = await w.recognize(blob); return String((r && r.data && r.data.text) || ''); } finally { w.terminate(); }
+  };
+  function caricaDocPagina() {
+    const sq = squadraQui(), altri = S.lavoratori.filter(l => !inSquadra(l.id));
+    const opz = l => `<option value="${l.id}" ${l.id === S.docPer ? 'selected' : ''}>${esc(l.cognome)} ${esc(l.nome)}</option>`;
+    const el = pagina('Documento dipendente', `
+      <form class="pannello" id="dl-form" novalidate>
+        <div class="campo"><label for="dl-lav">Dipendente</label><select id="dl-lav" required><option value="">Scegli…</option>
+          ${sq.length ? `<optgroup label="Squadra di questo cantiere">${sq.map(opz).join('')}</optgroup><optgroup label="Altri">${altri.map(opz).join('')}</optgroup>` : S.lavoratori.map(opz).join('')}</select></div>
+        <div class="campo"><label for="dl-tipo">Tipo di documento</label><select id="dl-tipo"><option value="">Riconoscilo da solo</option>${tipiDoc().map(t => `<option>${esc(t)}</option>`).join('')}</select></div>
+        <div class="carica"><label class="btn rosso">Scatta foto<input id="dl-scatta" type="file" accept="image/*" capture="environment" hidden></label>
+          <label class="btn vuoto">Foto o PDF<input id="dl-file" type="file" accept="image/*,application/pdf" hidden></label></div>
+        <p class="nota" id="dl-stato">Fotografa il documento dritto, vicino e con buona luce: data e scadenza si leggono da sole.</p>
+        <div id="dl-dati" class="nascosto">
+          <div class="campo"><label for="dl-num">Numero</label><input id="dl-num" autocomplete="off" style="text-transform:uppercase"></div>
+          <div class="campo"><label for="dl-ril">Data del documento (rilascio, corso, visita)</label><input id="dl-ril" type="date"></div>
+          <div class="campo"><label for="dl-scad">Scadenza</label><input id="dl-scad" type="date"></div>
+          <div class="campo"><label for="dl-da">Rilasciato da</label><input id="dl-da" autocomplete="off" style="text-transform:uppercase"></div>
+          <button class="btn rosso grande" type="submit">Invia all'ufficio</button>
+        </div>
+      </form>
+      <p class="nota">Il documento arriva nel gestionale (scheda del dipendente) e aggiorna le scadenze. Dal cantiere si può solo caricare, non vedere i documenti già salvati.</p>`);
+    let file = null, letti = {};
+    const f = $('#dl-form', el), stato = $('#dl-stato', el);
+    const scelto = async inp => {
+      const x = inp.files[0]; inp.value = ''; if (!x) return;
+      file = x; letti = {};
+      $('#dl-dati', el).classList.remove('nascosto');
+      stato.textContent = 'Leggo il documento… (la prima volta può volerci un minuto)';
+      try {
+        if (!window.App || !App.leggiDocumentoPersonale) throw new Error('lettura automatica non disponibile');
+        letti = await App.leggiDocumentoPersonale(file, $('#dl-tipo', el).value) || {};
+        if (letti.tipo && !$('#dl-tipo', el).value) $('#dl-tipo', el).value = tipiDoc().includes(letti.tipo) ? letti.tipo : 'Altro';
+        if (letti.numero) $('#dl-num', el).value = letti.numero;
+        if (letti.rilasciato_il) $('#dl-ril', el).value = letti.rilasciato_il;
+        if (letti.scadenza) $('#dl-scad', el).value = letti.scadenza;
+        if (letti.rilasciato_da) $('#dl-da', el).value = letti.rilasciato_da;
+        const trovati = ['numero', 'rilasciato_il', 'scadenza'].filter(k => letti[k]).length;
+        stato.textContent = trovati ? 'Letto: controlla i dati e premi "Invia all\'ufficio".' : 'Non sono riuscito a leggere i dati: scrivili tu (almeno la scadenza) e invia.';
+      } catch (e) { stato.textContent = 'Lettura automatica non riuscita (' + (e.message || e) + '): scrivi tu i dati e invia.'; }
+      if (!$('#dl-scad', el).value && $('#dl-ril', el).value && App.scadenzaDa) $('#dl-scad', el).value = App.scadenzaDa($('#dl-tipo', el).value, $('#dl-ril', el).value);
+    };
+    $('#dl-scatta', el).onchange = e => scelto(e.target);
+    $('#dl-file', el).onchange = e => scelto(e.target);
+    $('#dl-ril', el).onchange = () => { if (!$('#dl-scad', el).value && window.App && App.scadenzaDa) $('#dl-scad', el).value = App.scadenzaDa($('#dl-tipo', el).value, $('#dl-ril', el).value); };
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const lav = Number($('#dl-lav', el).value), tipo = $('#dl-tipo', el).value;
+      if (!lav) return avviso('Scegli il dipendente.', { errore: true });
+      if (!tipo) return avviso('Scegli il tipo di documento.', { errore: true });
+      if (!file) return avviso('Fotografa o scegli il documento.', { errore: true });
+      if (!navigator.onLine) return avviso('Serve la rete per inviare il documento.', { errore: true });
+      const b = $('button[type=submit]', f); b.disabled = true; b.textContent = 'Invio…';
+      try {
+        const pronto = await comprimi(file, 2200);
+        const percorso = `lavoratori/${lav}/cantiere-${Date.now()}-${nomeSicuro(pronto.name || 'documento')}`;
+        await db.caricaFile(percorso, pronto);
+        const dati = {}; for (const k of Object.keys(letti)) if (!['testo', 'incerti', 'esempio'].includes(k) && letti[k] !== '' && letti[k] != null) dati[k] = letti[k];
+        dati.caricato_dal_cantiere = (S.profilo && (S.profilo.nome || S.profilo.email)) || '';
+        const c = cantiere();
+        await db.rpc('app_carica_documento', { p: { lavoratore_id: lav, tipo, numero: $('#dl-num', el).value.trim().toUpperCase(), rilasciato_il: $('#dl-ril', el).value || null,
+          scadenza: $('#dl-scad', el).value || null, rilasciato_da: $('#dl-da', el).value.trim().toUpperCase(), percorso, nome_file: file.name || pronto.name || 'documento',
+          tipo_mime: pronto.type || '', note: `Caricato dall'app di cantiere${c ? ' (' + c.nome + ')' : ''}`, dati } });
+        // si aggiorna subito anche l'elenco delle scadenze sul telefono
+        if ($('#dl-scad', el).value) { S.docScad.push({ lavoratore_id: lav, tipo, rilasciato_il: $('#dl-ril', el).value || null, scadenza: $('#dl-scad', el).value }); memo.scrivi('copia:docscad', S.docScad); }
+        avviso('Documento inviato all\'ufficio'); S.docPer = null; history.back();
+      } catch (err) { b.disabled = false; b.textContent = 'Invia all\'ufficio'; errore(err); }
+    };
+  }
+
   const PAGINE = {
     presenze, mezzi, meteo,
     lavorazioni: testoGiornale('lavorazioni', 'Lavorazioni', 'Lavorazioni eseguite oggi', 'es. Posa barriera H2 bordo ponte, km 12+300 – 12+450'),
     materiali: testoGiornale('materiali', 'Materiali', 'Materiali arrivati o usati', 'es. Arrivati 40 paletti C120, usati 25 sacchi di cemento'),
     note: testoGiornale('note', 'Note e problemi', 'Visite, imprevisti, guasti, richieste all\'ufficio', 'es. Visita del direttore lavori alle 10. Escavatore perde olio.'),
-    foto: fotoPagina, documenti: documentiPagina, spese: spesePagina, riepilogo
+    foto: fotoPagina, documenti: documentiPagina, spese: spesePagina, riepilogo,
+    squadra: squadraPagina, posizioni: posizioniPagina, caricadoc: caricaDocPagina
   };
 
   avvio();
