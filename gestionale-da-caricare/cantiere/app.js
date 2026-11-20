@@ -142,6 +142,10 @@
       if (S.giorno && S.giorno < oggi() && memo.leggi('giorno-auto', true)) S.giorno = oggi();
       ricarica(false);
     });
+    setInterval(async () => {
+      if (document.hidden || !S.profilo || location.hash || $('.velo')) return;
+      try { await caricaElenchi(); await Promise.all([caricaGiornata(), caricaSquadre()]); if (!location.hash && !$('.velo')) home(); } catch {}
+    }, 15000);
     window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.installa = e; if (!location.hash) disegna(); });
 
     if (!db.configurato) { app().innerHTML = '<div class="accesso"><form><h1>App non configurata</h1><p>Inserisci indirizzo e chiave di Supabase nel file config.js.</p></form></div>'; return; }
@@ -185,14 +189,7 @@
         return;
       }
       S.profilo = p;
-      const [cantieri, lavoratori, mezzi] = await Promise.all([
-        conCopia('cantieri', () => db.lista('cantieri', { sel: 'id,codice,nome,comune,indirizzo,responsabile_id,stato', eq: { stato: 'aperto' }, ordina: 'nome' })),
-        conCopia('lavoratori', () => db.lista('lavoratori_base', { eq: { attivo: true }, ordina: 'cognome,nome' })),
-        conCopia('mezzi', () => db.lista('mezzi_base', { eq: { attivo: true }, ordina: 'nome' }))
-      ]);
-      // I cantieri di cui sono responsabile vengono per primi.
-      S.cantieri = [...cantieri].sort((a, b) => (b.responsabile_id === p.id) - (a.responsabile_id === p.id) || a.nome.localeCompare(b.nome));
-      S.lavoratori = lavoratori; S.mezzi = mezzi;
+      await caricaElenchi();
       await caricaSquadre();
       const salvato = Number(memo.leggi('cantiere'));
       S.cantiereId = (S.cantieri.find(c => c.id === salvato) || S.cantieri[0] || {}).id || null;
@@ -205,6 +202,23 @@
         <button class="btn rosso grande" type="button" id="b-riprova">Riprova</button><button class="btn vuoto grande" type="button" id="b-esci">Esci</button></form></div>`;
       $('#b-riprova').onclick = entra;
       $('#b-esci').onclick = async () => { await db.esci(); accesso(); };
+    }
+  }
+
+  // Cantieri aperti, dipendenti e mezzi (li manda il gestionale dell'ufficio: si ricaricano a ogni aggiornamento)
+  async function caricaElenchi() {
+    const p = S.profilo;
+    const [cantieri, lavoratori, mezzi] = await Promise.all([
+      conCopia('cantieri', () => db.lista('cantieri', { sel: 'id,codice,nome,comune,indirizzo,responsabile_id,stato', eq: { stato: 'aperto' }, ordina: 'nome' })),
+      conCopia('lavoratori', () => db.lista('lavoratori_base', { eq: { attivo: true }, ordina: 'cognome,nome' })),
+      conCopia('mezzi', () => db.lista('mezzi_base', { eq: { attivo: true }, ordina: 'nome' }))
+    ]);
+    // I cantieri di cui sono responsabile vengono per primi.
+    S.cantieri = [...cantieri].sort((a, b) => (b.responsabile_id === p.id) - (a.responsabile_id === p.id) || a.nome.localeCompare(b.nome));
+    S.lavoratori = lavoratori; S.mezzi = mezzi;
+    if (!S.cantieri.some(c => c.id === S.cantiereId)) {
+      const salvato = Number(memo.leggi('cantiere'));
+      S.cantiereId = (S.cantieri.find(c => c.id === salvato) || S.cantieri[0] || {}).id || null;
     }
   }
 
@@ -231,7 +245,7 @@
     S.giornale = gior[0] || null; S.timb = timb; S.oreMezzi = ore; S.docs = docs;
   }
   async function ricarica(avvisa = true) {
-    try { await Promise.all([caricaGiornata(), caricaSquadre()]); disegna(); if (avvisa) avviso(S.offline ? 'Senza rete: mostro gli ultimi dati salvati' : 'Dati aggiornati'); }
+    try { await caricaElenchi(); await Promise.all([caricaGiornata(), caricaSquadre()]); disegna(); if (avvisa) avviso(S.offline ? 'Senza rete: mostro gli ultimi dati salvati' : 'Dati aggiornati'); }
     catch (e) { errore(e); }
   }
 
