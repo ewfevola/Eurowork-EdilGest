@@ -25,18 +25,26 @@
   const leggiNumero = s => { const n = Number(String(s || '').trim().replace(/\s/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')); return isFinite(n) ? n : NaN; };
   const nomeSicuro = n => n.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w.-]+/g, '_').slice(-80);
 
-  // Riduce le foto prima di caricarle (meno attesa con poco campo).
+  // Riduce le foto prima di caricarle (meno attesa con poco campo) e le salva SEMPRE in JPG:
+  // anche le foto iPhone (HEIC), PNG o WebP diventano .jpg, così si aprono su ogni PC e nell'archivio.
+  const IMMAGINE = /^image\/(jpeg|jpg|png|webp|heic|heif)$/i, EST_IMG = /\.(jpe?g|png|webp|heic|heif)$/i;
   async function comprimi(file, lato = 1800) {
-    if (!/^image\/(jpeg|png|webp|heic)/.test(file.type)) return file;
+    const img = IMMAGINE.test(file.type || '') || (!file.type && EST_IMG.test(file.name || ''));
+    if (!img) return file;
+    const jpg = /^image\/jpe?g$/i.test(file.type || '');
     try {
       const bmp = await createImageBitmap(file);
       const s = Math.min(1, lato / Math.max(bmp.width, bmp.height));
-      if (s === 1 && file.size < 900e3) return file;
+      if (jpg && s === 1 && file.size < 900e3) return file;
       const c = document.createElement('canvas');
       c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
-      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);   // sfondo bianco per i PNG trasparenti
+      x.drawImage(bmp, 0, 0, c.width, c.height);
       const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .82));
-      return blob && blob.size < file.size ? new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }) : file;
+      if (!blob) return file;
+      if (jpg && blob.size >= file.size) return file;
+      const base = (file.name || 'foto').replace(/\.[^.]*$/, '') || 'foto';
+      return new File([blob], base + '.jpg', { type: 'image/jpeg' });
     } catch { return file; }
   }
 

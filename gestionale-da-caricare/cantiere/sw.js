@@ -1,7 +1,7 @@
 // Fa funzionare l'app anche quando il campo è debole: tiene una copia dei file
 // dell'app sul telefono. I dati (Supabase) non passano di qui.
 // Quando modifichi l'app, aumenta il numero di VERSIONE: i telefoni scaricano la nuova.
-const VERSIONE = 'cantiere-v4';
+const VERSIONE = 'cantiere-v5';
 const FILE = ['./', './index.html', './app.css', './app.js', '../js/db.js', '../config.js', './manifest.webmanifest', './documenti-tipi.js', './lettura-documenti.js',
   './icone/icona-192.png', './icone/icona-512.png', './icone/apple-touch-icon.png'];
 
