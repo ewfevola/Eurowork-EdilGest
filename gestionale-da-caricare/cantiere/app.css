@@ -154,3 +154,29 @@ textarea { min-height: 140px; resize: vertical; line-height: 1.45; }
 .gps-stato.mov { color: var(--verde); } .gps-stato.mov i { background: #2FB35A; }
 .gps-stato.fermo { color: #8A5A00; } .gps-stato.fermo i { background: #E0A100; }
 a.btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+
+/* Quantità eseguite */
+.voci { display: flex; flex-direction: column; gap: 10px; }
+.voce { margin: 0; }
+.voce.finita { box-shadow: inset 4px 0 0 var(--verde); }
+.voce-testa { display: flex; flex-direction: column; gap: 2px; }
+.voce-testa b { font-size: 16px; }
+.voce-numeri { display: grid; grid-template-columns: repeat(3, 1fr) auto; gap: 6px; align-items: end; }
+.voce-numeri div { display: flex; flex-direction: column; }
+.voce-numeri small { font-size: 12px; color: var(--grigio); }
+.voce-numeri b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.voce-numeri b.oltre { color: var(--rosso); }
+.voce-numeri .um { font-size: 13px; color: var(--grigio); padding-bottom: 4px; }
+.barra-avanz { height: 8px; border-radius: 4px; background: var(--fondo); overflow: hidden; }
+.barra-avanz i { display: block; height: 100%; background: var(--verde); border-radius: 4px; }
+.in-attesa { margin: 0 0 8px; font-size: 13px; color: #8a5a00; }
+.voce-azioni { display: flex; gap: 8px; }
+.voce-azioni .btn { flex: 1; }
+.stepper { display: flex; gap: 8px; }
+.stepper input { flex: 1; text-align: center; font-size: 24px; font-weight: 700; }
+.stepper .btn { width: 60px; font-size: 26px; }
+.registrazioni li.barrata .chi b { text-decoration: line-through; opacity: .6; }
+.etichetta-stato { font-size: 11.5px; padding: 3px 8px; border-radius: 10px; background: var(--fondo); color: var(--grigio); text-align: right; max-width: 45%; }
+.etichetta-stato.ok { background: var(--verde-chiaro); color: var(--verde); }
+.etichetta-stato.attesa { background: #FFF3D6; color: #8a5a00; }
+.etichetta-stato.annullata { background: var(--rosso-chiaro); color: var(--rosso-scuro); }

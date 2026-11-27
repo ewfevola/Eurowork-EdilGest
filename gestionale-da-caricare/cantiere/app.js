@@ -88,6 +88,7 @@
     spese: '<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h3"/>',
     squadra: '<circle cx="8" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M2.5 20a5.5 5.5 0 0 1 11 0"/><path d="M14 20a4 4 0 0 1 7.5-2"/>',
     posizioni: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+    avanzamento: '<path d="M3 20h18"/><path d="M6 16v-5M11 16V8M16 16v-3M21 16V5"/>',
     caricadoc: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 18v-6M9 15l3-3 3 3"/>',
     note: '<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
     cantiere: '<path d="M3 21h18"/><path d="M5 21v-4a7 7 0 0 1 14 0v4"/><path d="M12 10V7"/><path d="M9 7h6"/>',
@@ -106,6 +107,7 @@
     squadre: [], docScad: [], gps: [], docPer: null,
     cantiereId: null, giorno: null,
     giornale: null, timb: [], oreMezzi: [], docs: [],
+    voci: [], registrazioni: [], inviate: [],
     offline: false
   };
   const cantiere = () => S.cantieri.find(c => c.id === S.cantiereId) || null;
@@ -243,6 +245,18 @@
       conCopia('docs:' + k, () => db.lista('documenti', { eq: { cantiere_id: c, giorno: g }, ordina: 'creato_il' }))
     ]);
     S.giornale = gior[0] || null; S.timb = timb; S.oreMezzi = ore; S.docs = docs;
+    await caricaAvanzamento();
+  }
+  // Voci del preventivo da eseguire in questo cantiere: SOLO descrizioni e quantità (nessun prezzo arriva al telefono).
+  async function caricaAvanzamento() {
+    const c = S.cantiereId;
+    const [voci, reg, mie] = await Promise.all([
+      facoltativo('voci:' + c, () => db.lista('app_voci_cantiere', { sel: 'id,cantiere_id,ordine,codice,descrizione,um,quantita_prevista,quantita_eseguita,quantita_in_attesa', eq: { cantiere_id: c }, ordina: 'ordine' })),
+      facoltativo('reg:' + c, () => db.lista('app_registrazioni', { sel: 'id,voce_id,giorno,quantita,tipo,stato,origine,nota,annullata,chi,creato_il', eq: { cantiere_id: c }, ordina: 'creato_il.desc', limite: 300 })),
+      facoltativo('inv:' + c, () => db.lista('app_avanzamenti', { sel: 'id,voce_id,giorno,quantita,nota,creato_il', eq: { cantiere_id: c }, ordina: 'id.desc', limite: 300 }))
+    ]);
+    const arrivate = new Set(reg.map(r => r.id));
+    S.voci = voci; S.registrazioni = reg; S.inviate = mie.filter(r => !arrivate.has(r.id));
   }
   async function ricarica(avvisa = true) {
     try { await caricaElenchi(); await Promise.all([caricaGiornata(), caricaSquadre()]); disegna(); if (avvisa) avviso(S.offline ? 'Senza rete: mostro gli ultimi dati salvati' : 'Dati aggiornati'); }
@@ -308,6 +322,7 @@
     { k: 'foto', t: 'Foto', s: () => foto().length ? { ok: true, x: `${foto().length} foto` } : { x: 'Del cantiere' } },
     { k: 'documenti', t: 'DDT e documenti', s: () => altriDoc().length ? { ok: true, x: `${altriDoc().length} file` } : { x: 'Bolle, verbali' } },
     { k: 'spese', t: 'Spese', s: () => spese().length ? { ok: true, x: fmt.euro(spese().reduce((a, d) => a + importoSpesa(d), 0)) } : { x: 'Scontrini' } },
+    { k: 'avanzamento', t: 'Quantità eseguite', s: () => { const n = S.registrazioni.filter(r => r.giorno === S.giorno && !r.annullata).length + S.inviate.filter(r => r.giorno === S.giorno).length; return n ? { ok: true, x: `${n} ${n === 1 ? 'registrazione' : 'registrazioni'}` } : { x: S.voci.length ? 'Pali, metri, pezzi…' : 'Nessuna voce' }; } },
     { k: 'note', t: 'Note e problemi', s: () => gv('note') ? { ok: true, x: 'Scritte' } : { x: 'Visite, guasti' } }
   ];
 
@@ -780,6 +795,90 @@
     };
   }
 
+  // ---------- Quantità eseguite (avanzamento delle voci del preventivo) ----------
+  // Qui si vedono e si registrano SOLO quantità: prezzi e importi restano in ufficio.
+  const num = n => (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('it-IT');
+  function contiVoce(v) {
+    const inViaggio = S.inviate.filter(r => r.voce_id === v.id).reduce((a, r) => a + Number(r.quantita), 0);
+    const fatti = Number(v.quantita_eseguita) || 0, prev = Number(v.quantita_prevista) || 0;
+    const attesa = (Number(v.quantita_in_attesa) || 0) + inViaggio;
+    return { prev, fatti, attesa, residui: prev - fatti, perc: prev ? Math.min(100, Math.round(fatti / prev * 100)) : 0 };
+  }
+  function avanzamentoPagina() {
+    const ed = modificabile();
+    const voci = S.voci;
+    const tot = voci.length, finite = voci.filter(v => contiVoce(v).residui <= 0).length;
+    const el = pagina('Quantità eseguite', `${avvisoLettura()}
+      ${!voci.length ? `<p class="vuota">Per questo cantiere non ci sono ancora voci da eseguire.<br>L'ufficio le collega dal preventivo accettato, nel gestionale.</p>` : `
+      <p class="nota" style="margin:0 0 12px">${finite} di ${tot} ${tot === 1 ? 'voce completata' : 'voci completate'}. Tocca <b>Registra</b> per segnare quanto avete fatto ${eOggi() ? 'oggi' : 'in questa giornata'}.</p>
+      <div class="voci">${voci.map(v => { const k = contiVoce(v); return `<section class="pannello voce ${k.residui <= 0 ? 'finita' : ''}">
+        <div class="voce-testa"><b>${esc(v.descrizione)}</b>${v.codice ? `<span class="nota">${esc(v.codice)}</span>` : ''}</div>
+        <div class="voce-numeri">
+          <div><small>Previsti</small><b>${num(k.prev)}</b></div>
+          <div><small>Eseguiti</small><b>${num(k.fatti)}</b></div>
+          <div><small>Residui</small><b class="${k.residui < 0 ? 'oltre' : ''}">${num(k.residui)}</b></div>
+          <div class="um">${esc(v.um || '')}</div>
+        </div>
+        <div class="barra-avanz"><i style="width:${k.perc}%"></i></div>
+        ${k.attesa ? `<p class="in-attesa">⏳ ${num(k.attesa)} ${esc(v.um || '')} in attesa di conferma dell'ufficio</p>` : ''}
+        <div class="voce-azioni">${ed ? `<button class="btn rosso" data-registra="${v.id}">+ Registra</button>` : ''}<button class="btn vuoto" data-storia="${v.id}">Registrazioni</button></div>
+      </section>`; }).join('')}</div>`}
+      <h2 style="font-size:16px;margin-top:18px">Ultime registrazioni</h2>${elencoRegistrazioni(null, 15)}`);
+    $$('[data-registra]', el).forEach(b => b.onclick = () => registraVoce(S.voci.find(v => v.id === Number(b.dataset.registra))));
+    $$('[data-storia]', el).forEach(b => b.onclick = () => storiaVoce(S.voci.find(v => v.id === Number(b.dataset.storia))));
+  }
+  function elencoRegistrazioni(voceId, max) {
+    const nomeVoce = id => { const v = S.voci.find(x => x.id === id); return v ? v.descrizione : 'Voce'; };
+    const umVoce = id => { const v = S.voci.find(x => x.id === id); return v ? v.um || '' : ''; };
+    const righe = [
+      ...S.inviate.map(r => ({ ...r, stato: 'invio', chi: (S.profilo && S.profilo.nome) || 'Tu' })),
+      ...S.registrazioni
+    ].filter(r => voceId == null || r.voce_id === voceId)
+     .sort((a, b) => String(b.giorno).localeCompare(String(a.giorno)) || String(b.creato_il).localeCompare(String(a.creato_il)))
+     .slice(0, max || 1e9);
+    if (!righe.length) return '<p class="vuota">Nessuna registrazione.</p>';
+    const etich = r => r.annullata ? ['Annullata dall\'ufficio', 'annullata'] : r.stato === 'invio' ? ['In invio all\'ufficio', 'attesa']
+      : r.stato === 'da_approvare' ? ['Oltre il previsto: in attesa dell\'ufficio', 'attesa'] : r.stato === 'rifiutata' ? ['Non accettata dall\'ufficio', 'annullata']
+      : r.tipo === 'rettifica' ? ['Correzione dell\'ufficio', ''] : ['Confermata', 'ok'];
+    return `<ul class="lista registrazioni">${righe.map(r => { const [t, c] = etich(r); return `<li class="${r.annullata || r.stato === 'rifiutata' ? 'barrata' : ''}">
+      <div class="chi"><b>${voceId == null ? esc(nomeVoce(r.voce_id)) + ' · ' : ''}${Number(r.quantita) > 0 && r.tipo === 'rettifica' ? '+' : ''}${num(r.quantita)} ${esc(umVoce(r.voce_id))}</b>
+        <span class="stato">${esc(fmt.data(r.giorno))} · ${esc(r.chi || '')}${r.nota ? ' · ' + esc(r.nota) : ''}</span></div>
+      <span class="etichetta-stato ${c}">${esc(t)}</span></li>`; }).join('')}</ul>`;
+  }
+  function storiaVoce(v) {
+    if (!v) return;
+    const k = contiVoce(v);
+    foglio(`<h2>${esc(v.descrizione)}</h2><p class="nota">Previsti ${num(k.prev)} · eseguiti ${num(k.fatti)} · residui ${num(k.residui)} ${esc(v.um || '')}</p>
+      <p class="nota">Se c'è un errore avvisa l'ufficio: solo l'ufficio può correggere o annullare una registrazione.</p>${elencoRegistrazioni(v.id)}`);
+  }
+  function registraVoce(v) {
+    if (!v) return;
+    const k = contiVoce(v), um = esc(v.um || '');
+    const f = foglio(`<h2>${esc(v.descrizione)}</h2>
+      <p class="nota">Giornata: <b>${esc(fmt.dataLunga(S.giorno))}</b> · residui ${num(k.residui)} ${um}</p>
+      <div class="campo"><label for="r-q">Quanti ne avete fatti${um ? ' (' + um + ')' : ''}?</label>
+        <div class="stepper"><button type="button" class="btn vuoto" data-d="-1" aria-label="Meno">−</button>
+          <input id="r-q" inputmode="decimal" value="1" aria-label="Quantità"><button type="button" class="btn vuoto" data-d="1" aria-label="Più">+</button></div></div>
+      <div class="campo"><label for="r-n">Nota (facoltativa)</label><input id="r-n" placeholder="es. tratto km 12+300 – 12+340"></div>
+      <button class="btn rosso grande" id="r-ok">Salva</button><button class="btn vuoto grande" id="r-no">Annulla</button>`);
+    const q = $('#r-q', f.el);
+    $$('[data-d]', f.el).forEach(b => b.onclick = () => { const n = leggiNumero(q.value) || 0; q.value = String(Math.max(0, n + Number(b.dataset.d))).replace('.', ','); });
+    $('#r-no', f.el).onclick = f.chiudi;
+    $('#r-ok', f.el).onclick = async () => {
+      const n = leggiNumero(q.value);
+      if (!(n > 0)) return avviso('Scrivi una quantità maggiore di zero, es. 2 oppure 12,5.', { errore: true });
+      const oltre = n > k.residui - k.attesa + 1e-9;
+      if (oltre && !await conferma(`Così superate il previsto (residui ${num(Math.max(0, k.residui - k.attesa))} ${v.um || ''}). Mando la quantità all'ufficio come richiesta da approvare?`, 'Manda la richiesta')) return;
+      const b = $('#r-ok', f.el); b.disabled = true; b.textContent = 'Invio…';
+      try {
+        await db.inserisci('app_avanzamenti', { cantiere_id: S.cantiereId, voce_id: v.id, giorno: S.giorno, quantita: n, nota: $('#r-n', f.el).value.trim() });
+        f.chiudi();
+        await caricaAvanzamento().catch(() => {}); avanzamentoPagina();
+        avviso(oltre ? 'Richiesta mandata: l\'ufficio deve approvarla' : 'Quantità registrata');
+      } catch (err) { b.disabled = false; b.textContent = 'Salva'; errore(err); }
+    };
+  }
+
   // ---------- Squadra del cantiere e documenti dei dipendenti ----------
   function squadraPagina() {
     const sq = squadraQui(), elenco = sq.length ? sq : S.lavoratori;
@@ -941,7 +1040,7 @@
     materiali: testoGiornale('materiali', 'Materiali', 'Materiali arrivati o usati', 'es. Arrivati 40 paletti C120, usati 25 sacchi di cemento'),
     note: testoGiornale('note', 'Note e problemi', 'Visite, imprevisti, guasti, richieste all\'ufficio', 'es. Visita del direttore lavori alle 10. Escavatore perde olio.'),
     foto: fotoPagina, documenti: documentiPagina, spese: spesePagina, riepilogo,
-    squadra: squadraPagina, posizioni: posizioniPagina, caricadoc: caricaDocPagina
+    avanzamento: avanzamentoPagina, squadra: squadraPagina, posizioni: posizioniPagina, caricadoc: caricaDocPagina
   };
 
   avvio();
