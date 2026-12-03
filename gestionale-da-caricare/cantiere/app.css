@@ -202,3 +202,9 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .prop-stato.verde { background: #e3f5e8; color: #1a7f37; }
 .prop-stato.rosso { background: #fde6e6; color: #b3261e; }
 #f-prop { display: flex; flex-direction: column; gap: 12px; }
+/* invito a installare l'app, nella pagina di accesso */
+.installa-acc { margin-top: 8px; padding: 14px 16px; border-radius: 14px; background: #1f1f1f; border: 1px solid #3a3a3a; display: flex; flex-direction: column; gap: 8px; }
+.installa-acc b { color: #fff; font-size: 16px; }
+.installa-acc span { color: #cfcfcf; line-height: 1.45; font-size: 14.5px; }
+.installa-acc span b { font-size: inherit; }
+.installa-acc .btn { margin-top: 4px; }

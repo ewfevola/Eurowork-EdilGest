@@ -157,11 +157,36 @@
       if (document.hidden || !S.profilo || location.hash || $('.velo')) return;
       try { await caricaElenchi(); await Promise.all([caricaGiornata(), caricaSquadre()]); if (!location.hash && !$('.velo')) home(); } catch {}
     }, 15000);
-    window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.installa = e; if (!location.hash) disegna(); });
+    window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.installa = e; if (!S.profilo) aggiornaInstalla(); else if (!location.hash) disegna(); });
+    window.addEventListener('appinstalled', () => { S.installa = null; aggiornaInstalla(); avviso('App installata: la trovi tra le app del telefono'); });
 
     if (!db.configurato) { app().innerHTML = '<div class="accesso"><form><h1>App non configurata</h1><p>Inserisci indirizzo e chiave di Supabase nel file config.js.</p></form></div>'; return; }
     if (!db.collegato) return accesso();
     entra();
+  }
+
+  // ---------- invito a installare l'app (anche prima di entrare) ----------
+  function comeInstallare() {
+    const ua = navigator.userAgent || '';
+    if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) return null;           // è già l'app installata
+    if (/FBAN|FBAV|Instagram|WhatsApp|Line\/|Telegram|; wv\)/i.test(ua)) return 'interno';              // browser dentro WhatsApp & co.
+    if (S.installa) return 'pulsante';                                                                   // Chrome, Edge, Samsung…
+    if (/iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'ios';
+    if (/Android/i.test(ua)) return 'android';
+    return null;
+  }
+  function aggiornaInstalla() {
+    const box = $('#installa-accesso'); if (!box) return;
+    const modo = comeInstallare(), ios = /iPhone|iPad|iPod/i.test(navigator.userAgent) && !/CriOS|FxiOS|EdgiOS/i.test(navigator.userAgent);
+    const testi = {
+      pulsante: '<b>Installa l\'app sul telefono</b><span>Si apre con un tocco dall\'icona, a schermo intero, come le altre app.</span><button type="button" class="btn rosso" id="b-installa-acc">Installa l\'app</button>',
+      ios: `<b>Installa l'app sull'iPhone</b><span>${ios ? 'Tocca <b>Condividi</b> <span class="ico-cond">⬆︎</span> in basso, poi <b>Aggiungi alla schermata Home</b> e <b>Aggiungi</b>.' : 'Apri questa pagina con <b>Safari</b>, poi tocca <b>Condividi</b> ⬆︎ → <b>Aggiungi alla schermata Home</b>.'}</span>`,
+      android: '<b>Installa l\'app sul telefono</b><span>Tocca il menu <b>⋮</b> del browser in alto a destra, poi <b>Installa app</b> (o <b>Aggiungi a schermata Home</b>).</span>',
+      interno: '<b>Apri l\'app nel browser</b><span>Sei dentro WhatsApp (o un\'altra app): tocca <b>⋮</b> o <b>…</b> e scegli <b>Apri in Chrome</b> / <b>Apri in Safari</b>, così puoi installarla.</span>'
+    };
+    box.innerHTML = modo ? `<div class="installa-acc">${testi[modo]}</div>` : '';
+    const b = $('#b-installa-acc');
+    if (b) b.onclick = async () => { const ev = S.installa; if (!ev) return; ev.prompt(); await ev.userChoice.catch(() => {}); S.installa = null; aggiornaInstalla(); };
   }
 
   function accesso(messaggio) {
@@ -176,7 +201,9 @@
         <div class="campo"><label for="a-pw">Password</label><input id="a-pw" type="password" autocomplete="current-password" required></div>
         <button class="btn rosso grande" type="submit">Accedi</button>
         <p class="nota" style="color:#9A9A9A">Non hai un account? Chiedilo all'ufficio: viene creato e attivato dal gestionale.</p>
+        <div id="installa-accesso"></div>
       </form></div>`;
+    aggiornaInstalla();
     $('#f-accesso').addEventListener('submit', async e => {
       e.preventDefault();
       const b = $('button[type=submit]', e.target);
