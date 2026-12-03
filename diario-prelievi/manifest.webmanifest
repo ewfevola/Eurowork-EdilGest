@@ -1,0 +1,17 @@
+{
+  "name": "Diario Prelievi",
+  "short_name": "Prelievi",
+  "description": "Diario dei prelievi EUROWORK: importi, date e totali per periodo.",
+  "lang": "it",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0F2A1E",
+  "theme_color": "#0F2A1E",
+  "icons": [
+    { "src": "icone/icona-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icone/icona-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icone/icona-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
