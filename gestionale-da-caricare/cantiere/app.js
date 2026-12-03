@@ -887,17 +887,27 @@
     }
   }
 
+  // ---------- eliminare un file caricato: solo i propri e solo entro 24 ore (poi lo elimina l'ufficio) ----------
+  const puoEliminare = d => d && d.caricato_da === io() && Date.now() - new Date(d.creato_il).getTime() < 24 * 3600e3;
+  async function eliminaDoc(id, cosa, poi) {
+    if (!await conferma(`Eliminare ${cosa}? Sparisce anche dal gestionale (l'ufficio la ritrova nel Cestino).`, 'Elimina')) return;
+    try { await db.rpc('app_elimina_documento', { p_id: Number(id) }); avviso({ 'la foto': 'Foto eliminata', 'il documento': 'Documento eliminato', 'la spesa': 'Spesa eliminata' }[cosa] || 'Eliminato'); await caricaGiornata(); poi(); }
+    catch (e) { errore(/fetch|network|rete/i.test(e.message || '') ? new Error('Serve internet per eliminare: riprova quando c\'è campo') : e); }
+  }
+  const btnElimina = (d, testo = 'Elimina') => puoEliminare(d) ? `<button class="btn vuoto piccolo btn-elimina" data-elimina="${d.id}">${testo}</button>` : '';
+
   function fotoPagina() {
     const ed = modificabile(), lista = foto();
     const el = pagina('Foto', `${avvisoLettura()}
       ${ed ? `<div class="carica">
         <label class="btn rosso">Scatta foto<input id="f-scatta" type="file" accept="image/*" capture="environment" hidden></label>
         <label class="btn vuoto">Dalla galleria<input id="f-galleria" type="file" accept="image/*" multiple hidden></label></div>` : ''}
-      <div class="miniature">${lista.length ? lista.map(d => `<button class="miniatura" data-percorso="${esc(d.percorso)}" aria-label="${esc(d.titolo)}">foto</button>`).join('') : ''}</div>
+      <div class="miniature">${lista.length ? lista.map(d => `<span class="miniatura-box"><button class="miniatura" data-percorso="${esc(d.percorso)}" aria-label="${esc(d.titolo)}">foto</button>${puoEliminare(d) ? `<button class="miniatura-x" data-elimina="${d.id}" aria-label="Elimina questa foto">×</button>` : ''}</span>`).join('') : ''}</div>
       ${codaDi('doc', v => v.categoria === 'Foto').length ? `<div class="miniature">${codaDi('doc', v => v.categoria === 'Foto').map(v => `<span class="miniatura in-attesa-rete" title="In attesa di rete"><img src="${urlLocale(v)}" alt="Foto in attesa di rete"></span>`).join('')}</div>${notaCoda(codaDi('doc', v => v.categoria === 'Foto').length, 'foto salvate sul telefono')}` : ''}
       ${lista.length || codaDi('doc', v => v.categoria === 'Foto').length ? '' : '<p class="vuota">Nessuna foto per questa giornata.</p>'}
-      <p class="nota">Le foto finiscono nell'archivio del cantiere e nel giornale dei lavori del gestionale.</p>`);
+      <p class="nota">Le foto finiscono nell'archivio del cantiere e nel giornale dei lavori del gestionale.${lista.some(puoEliminare) ? ' Le tue foto delle ultime 24 ore si eliminano con la <b>×</b>.' : ''}</p>`);
     miniature(el, lista);
+    $$('[data-elimina]', el).forEach(b => b.onclick = () => eliminaDoc(b.dataset.elimina, 'la foto', fotoPagina));
     for (const inp of $$('input[type=file]', el)) inp.onchange = async () => {
       const files = [...inp.files]; inp.value = '';
       let ok = 0, inCoda = 0;
@@ -922,9 +932,10 @@
         <button class="btn rosso grande" type="submit">Carica</button></form>` : ''}
       <h2 style="font-size:16px">Caricati in questa giornata</h2>
       ${lista.length ? `<ul class="lista">${lista.map(d => `<li><div class="chi"><b>${esc(d.titolo)}</b><span class="stato">${esc(d.categoria)}</span></div>
-        <button class="btn vuoto piccolo" data-apri="${esc(d.percorso)}">Apri</button></li>`).join('')}</ul>` : (codaDi('doc', v => v.categoria !== 'Foto' && v.categoria !== CAT_SPESE).length ? '' : '<p class="vuota">Nessun documento.</p>')}
+        <button class="btn vuoto piccolo" data-apri="${esc(d.percorso)}">Apri</button>${btnElimina(d)}</li>`).join('')}</ul>` : (codaDi('doc', v => v.categoria !== 'Foto' && v.categoria !== CAT_SPESE).length ? '' : '<p class="vuota">Nessun documento.</p>')}
       ${codaDi('doc', v => v.categoria !== 'Foto' && v.categoria !== CAT_SPESE).length ? `<ul class="lista">${codaDi('doc', v => v.categoria !== 'Foto' && v.categoria !== CAT_SPESE).map(v => `<li><div class="chi"><b>${esc(v.titolo)}</b><span class="stato">⏳ ${esc(v.categoria)} · in attesa di rete</span></div></li>`).join('')}</ul>` : ''}`);
     $$('[data-apri]', el).forEach(b => b.onclick = () => apriFile(b.dataset.apri));
+    $$('[data-elimina]', el).forEach(b => b.onclick = () => eliminaDoc(b.dataset.elimina, 'il documento', documentiPagina));
     const f = $('#d-form', el);
     if (f) f.onsubmit = async e => {
       e.preventDefault();
@@ -947,10 +958,11 @@
         <button class="btn rosso grande" type="submit">Registra spesa</button></form>` : ''}
       <h2 style="font-size:16px">Spese della giornata${lista.length ? ' · ' + fmt.euro(tot) : ''}</h2>
       ${lista.length ? `<ul class="lista">${lista.map(d => `<li><div class="chi"><b>${esc(d.titolo.replace(/^Spesa\s*/, ''))}</b></div>
-        <button class="btn vuoto piccolo" data-apri="${esc(d.percorso)}">Scontrino</button></li>`).join('')}</ul>` : (codaDi('doc', v => v.categoria === CAT_SPESE).length ? '' : '<p class="vuota">Nessuna spesa registrata.</p>')}
+        <button class="btn vuoto piccolo" data-apri="${esc(d.percorso)}">Scontrino</button>${btnElimina(d)}</li>`).join('')}</ul>` : (codaDi('doc', v => v.categoria === CAT_SPESE).length ? '' : '<p class="vuota">Nessuna spesa registrata.</p>')}
       ${codaDi('doc', v => v.categoria === CAT_SPESE).length ? `<ul class="lista">${codaDi('doc', v => v.categoria === CAT_SPESE).map(v => `<li><div class="chi"><b>${esc(v.titolo.replace(/^Spesa\s*/, ''))}</b><span class="stato">⏳ in attesa di rete</span></div></li>`).join('')}</ul>` : ''}
       <p class="nota">Lo scontrino arriva all'ufficio nei documenti del cantiere, che lo registra nei costi.</p>`);
     $$('[data-apri]', el).forEach(b => b.onclick = () => apriFile(b.dataset.apri));
+    $$('[data-elimina]', el).forEach(b => b.onclick = () => eliminaDoc(b.dataset.elimina, 'la spesa', spesePagina));
     const f = $('#s-form', el);
     if (f) f.onsubmit = async e => {
       e.preventDefault();

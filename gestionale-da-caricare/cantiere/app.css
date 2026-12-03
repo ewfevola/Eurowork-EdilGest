@@ -208,3 +208,8 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .installa-acc span { color: #cfcfcf; line-height: 1.45; font-size: 14.5px; }
 .installa-acc span b { font-size: inherit; }
 .installa-acc .btn { margin-top: 4px; }
+/* eliminare le proprie foto e i propri documenti (entro 24 ore) */
+.miniatura-box { position: relative; display: block; }
+.miniatura-box .miniatura { width: 100%; }
+.miniatura-x { position: absolute; top: 6px; right: 6px; width: 34px; height: 34px; border-radius: 17px; border: none; background: rgba(0,0,0,.65); color: #fff; font-size: 22px; line-height: 1; display: grid; place-items: center; padding: 0; }
+.btn-elimina { color: var(--rosso); border-color: var(--rosso); margin-left: 6px; }
