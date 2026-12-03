@@ -143,7 +143,8 @@
   // ---------- Avvio ----------
   async function avvio() {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
-    window.addEventListener('online', () => { S.offline = false; aggiornaChip(); });
+    window.addEventListener('online', () => { S.offline = false; aggiornaChip(); setTimeout(() => svuotaCoda(), 1500); });
+    setInterval(() => { if (S.coda.length && navigator.onLine) svuotaCoda(); }, 45000);
     window.addEventListener('offline', aggiornaChip);
     window.addEventListener('hashchange', disegna);
     window.addEventListener('sessione-scaduta', () => accesso('La sessione è scaduta: accedi di nuovo.'));
@@ -205,7 +206,9 @@
       S.cantiereId = (S.cantieri.find(c => c.id === salvato) || S.cantieri[0] || {}).id || null;
       S.giorno = oggi();
       await caricaGiornata();
+      await aggiornaCoda().catch(() => {});
       disegna();
+      setTimeout(() => svuotaCoda(), 2000);
     } catch (e) {
       if (e && e.codice === 'sessione') return;
       app().innerHTML = `<div class="accesso"><form><h1>Impossibile caricare</h1><p>${esc(e.message || e)}</p>
@@ -351,8 +354,11 @@
   function aggiornaChip() {
     const ch = $('#chip-rete'); if (!ch) return;
     const off = !navigator.onLine || S.offline;
-    ch.className = 'chip-rete' + (off ? ' spento' : '');
-    ch.textContent = off ? 'Senza rete' : 'Collegato';
+    const n = (S.coda || []).length;
+    ch.className = 'chip-rete' + (off ? ' spento' : '') + (n ? ' con-coda' : '');
+    ch.textContent = n ? `Da inviare (${n})` : off ? 'Senza rete' : 'Collegato';
+    ch.setAttribute('role', 'button'); ch.tabIndex = 0;
+    ch.onclick = () => { location.hash = 'coda'; };
   }
 
   function home() {
@@ -387,6 +393,7 @@
             <span class="sotto">${esc([c.codice, c.comune].filter(Boolean).join(' · ') || ' ')}</span></span>
           ${S.cantieri.length > 1 ? svg(ICONE.giu, 20) : ''}</button>` :
           `<div class="scheda-cantiere"><span class="testi"><b>Nessun cantiere aperto</b><span class="sotto">Chiedi all'ufficio di aprirne uno nel gestionale.</span></span></div>`}
+        ${S.coda.length ? `<div class="banner banner-coda"><span>⏳ <b>${S.coda.length}</b> ${S.coda.length === 1 ? 'cosa registrata' : 'cose registrate'} senza rete ${S.coda.length === 1 ? 'è' : 'sono'} sul telefono: ${S.coda.length === 1 ? 'parte' : 'partono'} da sole appena c'è campo.</span><button data-vai="coda">Vedi</button></div>` : ''}
         ${S.giorno !== oggi() ? `<div class="banner">Stai compilando la giornata di ${esc(fmt.dataLunga(S.giorno))}.<button id="b-torna-oggi">Torna a oggi</button></div>` : ''}
         ${mostraInstalla ? `<div class="banner"><span>${S.installa ? 'Installa l\'app sul telefono per aprirla con un tocco.' : 'Per installarla: tocca <b>Condividi</b> e poi <b>Aggiungi alla schermata Home</b>.'}</span>
           ${S.installa ? '<button id="b-installa">Installa</button>' : ''}<button id="b-chiudi-installa" aria-label="Chiudi">✕</button></div>` : ''}
@@ -576,7 +583,8 @@
       <h2 style="font-size:16px">Registrate oggi${S.oreMezzi.length ? ` · ${fmt.ore(tot)} ore` : ''}</h2>
       ${S.oreMezzi.length ? `<ul class="lista">${S.oreMezzi.map(o => `<li><div class="chi"><b>${esc(nome(o.mezzo_id))}</b>${o.note ? `<span class="stato">${esc(o.note)}</span>` : ''}</div>
         <b>${fmt.ore(o.ore)} h</b>${ed && o.registrato_da === io() ? `<button class="btn vuoto piccolo" data-togli="${o.id}" aria-label="Togli">Togli</button>` : ''}</li>`).join('')}</ul>`
-        : '<p class="vuota">Nessuna ora registrata per questo cantiere.</p>'}`);
+        : '<p class="vuota">Nessuna ora registrata per questo cantiere.</p>'}
+      ${codaDi('ore').length ? `<ul class="lista">${codaDi('ore').map(v => `<li><div class="chi"><b>${esc(nome(v.dati.mezzo_id))}</b><span class="stato">⏳ in attesa di rete</span></div><b>${fmt.ore(v.dati.ore)} h</b></li>`).join('')}</ul>` : ''}`);
 
     const f = $('#m-form', el);
     if (f) {
@@ -587,8 +595,9 @@
         if (!o || o <= 0 || o > 24) return avviso('Scrivi le ore come numero tra 0 e 24, es. 6,5.', { errore: true });
         const b = $('button[type=submit]', f); b.disabled = true;
         try {
-          await db.inserisci('ore_mezzi', { mezzo_id: Number($('#m-mezzo', f).value), cantiere_id: S.cantiereId, giorno: S.giorno, ore: o, note: $('#m-note', f).value.trim() });
-          await caricaGiornata(); mezzi(); avviso('Ore registrate');
+          const r = await oraOInCoda({ tipo: 'ore', dati: { mezzo_id: Number($('#m-mezzo', f).value), cantiere_id: S.cantiereId, giorno: S.giorno, ore: o, note: $('#m-note', f).value.trim() }, cantiereId: S.cantiereId, giorno: S.giorno });
+          if (!(r && r.inCoda)) await caricaGiornata();
+          mezzi(); avviso(r && r.inCoda ? 'Ore salvate sul telefono: partono appena c\'è campo' : 'Ore registrate');
         } catch (err) { b.disabled = false; errore(err); }
       };
     }
@@ -599,11 +608,27 @@
   }
 
   // ---------- Giornale dei lavori (meteo, lavorazioni, materiali, note) ----------
+  // per la coda: il giornale di un altro giorno/cantiere si cerca e si aggiorna (o si crea)
+  async function salvaGiornaleSu(campi, cantiereId, giorno) {
+    if (cantiereId === S.cantiereId && giorno === S.giorno) return salvaGiornaleOra(campi);
+    const [g] = await db.lista('giornale', { eq: { cantiere_id: cantiereId, giorno }, limite: 1 });
+    if (g) return db.aggiorna('giornale', g.id, { ...campi, aggiornato_il: new Date().toISOString() });
+    try { return await db.inserisci('giornale', { ...campi, cantiere_id: cantiereId, giorno }); }
+    catch (e) { if (e.codice !== '23505') throw e; const [g2] = await db.lista('giornale', { eq: { cantiere_id: cantiereId, giorno }, limite: 1 }); return db.aggiorna('giornale', g2.id, { ...campi, aggiornato_il: new Date().toISOString() }); }
+  }
   async function salvaGiornale(campi) {
-    if (S.giornale) {
+    const r = await oraOInCoda({ tipo: 'giornale', dati: campi, cantiereId: S.cantiereId, giorno: S.giorno });
+    if (r && r.inCoda) {   // si vede subito sul telefono, anche se partirà dopo
+      S.giornale = { ...(S.giornale || { cantiere_id: S.cantiereId, giorno: S.giorno }), ...campi };
+      memo.scrivi(`copia:giornale:${S.cantiereId}:${S.giorno}`, [S.giornale]);
+    }
+    return r;
+  }
+  async function salvaGiornaleOra(campi) {
+    if (S.giornale && S.giornale.id) {
       S.giornale = await db.aggiorna('giornale', S.giornale.id, { ...campi, aggiornato_il: new Date().toISOString() });
     } else {
-      try { S.giornale = await db.inserisci('giornale', { ...campi, cantiere_id: S.cantiereId, giorno: S.giorno }); }
+      try { S.giornale = await db.inserisci('giornale', { ...(S.giornale || {}), ...campi, cantiere_id: S.cantiereId, giorno: S.giorno }); }
       catch (e) {
         if (e.codice !== '23505') throw e;
         // L'ufficio (o un collega) l'ha appena creata: aggiorno quella.
@@ -612,6 +637,7 @@
       }
     }
     memo.scrivi(`copia:giornale:${S.cantiereId}:${S.giorno}`, [S.giornale]);
+    return S.giornale;
   }
 
   function meteo() {
@@ -621,7 +647,7 @@
       <div class="scelte">${METEO.map(([v, e]) => `<button class="scelta ${gv('meteo') === v ? 'attiva' : ''}" data-m="${esc(v)}" ${ed ? '' : 'disabled'} aria-pressed="${gv('meteo') === v}"><span aria-hidden="true">${e}</span>${esc(v)}</button>`).join('')}</div>
       ${ed && eOggi() ? '<button class="btn vuoto grande" id="b-gps">Rileva il meteo dalla posizione</button><p class="nota">Usa il GPS del telefono e il servizio gratuito Open-Meteo.</p>' : ''}`);
     async function scegli(v) {
-      try { await salvaGiornale({ meteo: v }); meteo(); avviso('Meteo salvato: ' + v); } catch (e) { errore(e); }
+      try { const r = await salvaGiornale({ meteo: v }); meteo(); avviso(r && r.inCoda ? `Meteo "${v}" salvato sul telefono: parte appena c'è campo` : 'Meteo salvato: ' + v); } catch (e) { errore(e); }
     }
     $$('[data-m]', el).forEach(b => b.onclick = () => scegli(b.dataset.m));
     const g = $('#b-gps', el);
@@ -660,18 +686,105 @@
       $('#t-form', el).onsubmit = async e => {
         e.preventDefault();
         const b = $('button[type=submit]', e.target); b.disabled = true;
-        try { await salvaGiornale({ [campo]: ta.value.trim() }); memo.scrivi(kb, null); avviso('Salvato'); location.hash = ''; }
+        try { const r = await salvaGiornale({ [campo]: ta.value.trim() }); memo.scrivi(kb, null); avviso(r && r.inCoda ? 'Salvato sul telefono: parte da solo appena c\'è campo' : 'Salvato'); location.hash = ''; }
         catch (err) { b.disabled = false; errore(err.codice === 'rete' ? new Error('Nessuna rete: il testo resta salvato sul telefono, riprova quando c\'è campo.') : err); }
       };
     };
   }
 
+  // ---------- Coda "Da inviare": quello che si registra senza rete resta sul telefono e parte da solo ----------
+  // Foto, documenti, DDT, spese, ore dei mezzi, quantità e testi del giornale. Le timbrature NO (serve l'ora reale del server).
+  const CODA = (() => {
+    let dbp = null;
+    const apri = () => dbp || (dbp = new Promise((ok, ko) => {
+      const r = indexedDB.open('eurowork-coda', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('voci', { keyPath: 'id', autoIncrement: true });
+      r.onsuccess = () => ok(r.result); r.onerror = () => { dbp = null; ko(r.error); };
+    }));
+    const tx = async (modo, fai) => { const d = await apri(); return new Promise((ok, ko) => { const t = d.transaction('voci', modo); const st = t.objectStore('voci'); let ris; Promise.resolve(fai(st)).then(x => { ris = x; }); t.oncomplete = () => ok(ris); t.onerror = () => ko(t.error); }); };
+    const req = r => new Promise((ok, ko) => { r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
+    return {
+      aggiungi: v => tx('readwrite', st => req(st.add({ ...v, creato: Date.now(), utente: io() }))),
+      tutte: () => tx('readonly', st => req(st.getAll())).catch(() => []),
+      togli: id => tx('readwrite', st => req(st.delete(id))),
+      aggiorna: v => tx('readwrite', st => req(st.put(v)))
+    };
+  })();
+  S.coda = [];
+  const eRete = e => e && (e.codice === 'rete' || e.name === 'TypeError' || /failed to fetch|network|load failed/i.test(e.message || ''));
+  const DESCR_CODA = v => v.tipo === 'doc' ? (v.categoria === 'Foto' ? 'Foto' : v.categoria === CAT_SPESE ? v.titolo : `${v.categoria}: ${v.titolo}`)
+    : v.tipo === 'ore' ? `Ore mezzo: ${fmt.ore(v.dati.ore)} h` : v.tipo === 'quantita' ? `Quantità: ${v.dati.quantita} (${v.voce || 'voce'})` : v.tipo === 'giornale' ? `Giornale: ${Object.keys(v.dati).join(', ')}` : v.tipo;
+  async function aggiornaCoda() {
+    S.coda = (await CODA.tutte()).filter(v => !v.utente || v.utente === io());
+    aggiornaChip();
+  }
+  // invia una voce della coda (stessa funzione usata quando c'è rete)
+  async function inviaVoce(v) {
+    if (v.tipo === 'doc') return caricaDocumentoSu(v.blob, v.nome, { categoria: v.categoria, titolo: v.titolo, cantiereId: v.cantiereId, giorno: v.giorno });
+    if (v.tipo === 'ore') return db.inserisci('ore_mezzi', v.dati);
+    if (v.tipo === 'quantita') return db.inserisci('app_avanzamenti', v.dati);
+    if (v.tipo === 'giornale') return salvaGiornaleSu(v.dati, v.cantiereId, v.giorno);
+  }
+  // prova subito; se manca la rete mette in coda e risponde { inCoda: true }
+  async function oraOInCoda(v) {
+    if (navigator.onLine) {
+      try { return await inviaVoce(v); }
+      catch (e) { if (!eRete(e)) throw e; }
+    }
+    await CODA.aggiungi(v); await aggiornaCoda();
+    return { inCoda: true };
+  }
+  let svuotando = false;
+  async function svuotaCoda({ avvisa = false } = {}) {
+    if (svuotando || !S.profilo) return;
+    await aggiornaCoda();
+    if (!S.coda.length || !navigator.onLine) return;
+    svuotando = true; let fatte = 0, problemi = 0;
+    try {
+      for (const v of S.coda.sort((a, b) => a.id - b.id)) {
+        try { await inviaVoce(v); await CODA.togli(v.id); fatte++; }
+        catch (e) {
+          if (eRete(e)) break;          // la rete è caduta di nuovo: si riprova più tardi
+          v.errore = e.message || String(e); await CODA.aggiorna(v); problemi++;
+        }
+      }
+    } finally { svuotando = false; }
+    await aggiornaCoda();
+    if (fatte) {
+      avviso(fatte === 1 ? '1 cosa registrata senza rete è stata inviata all\'ufficio' : `${fatte} cose registrate senza rete sono state inviate all'ufficio`);
+      try { await caricaGiornata(); } catch {}
+      if (!$('.velo')) disegna();
+    } else if (avvisa && !problemi) avviso('Ancora senza rete: riprovo da solo appena c\'è campo.', { errore: true });
+    if (problemi) avviso(`${problemi} ${problemi === 1 ? 'cosa non è stata accettata' : 'cose non sono state accettate'} dal gestionale: apri "Da inviare" per vedere il motivo.`, { errore: true, durata: 7000 });
+  }
+  const codaDi = (tipo, filtro = () => true) => S.coda.filter(v => v.tipo === tipo && v.cantiereId === S.cantiereId && v.giorno === S.giorno && filtro(v));
+  const fotoLocali = new Map();
+  const urlLocale = v => { if (!fotoLocali.has(v.id)) fotoLocali.set(v.id, URL.createObjectURL(v.blob)); return fotoLocali.get(v.id); };
+  function codaPagina() {
+    const el = pagina('Da inviare', `<p class="nota">Queste cose sono state registrate senza rete e sono salvate <b>su questo telefono</b>. Partono da sole appena c'è campo: non disinstallare l'app e non cancellare i dati del browser finché la lista non è vuota.</p>
+      ${S.coda.length ? `<ul class="lista">${S.coda.map(v => { const c = S.cantieri.find(x => x.id === v.cantiereId); return `<li><div class="chi"><b>${esc(DESCR_CODA(v))}</b>
+        <span class="stato">${esc(c ? c.nome : 'Cantiere')} · ${esc(fmt.data(v.giorno))}${v.errore ? ' · ⚠ ' + esc(v.errore) : ' · in attesa di rete'}</span></div>
+        <button class="btn vuoto piccolo" data-via="${v.id}">Elimina</button></li>`; }).join('')}</ul>
+        <button class="btn rosso grande" id="c-invia">Invia adesso</button>` : '<p class="vuota">Niente da inviare: è tutto arrivato in ufficio.</p>'}`);
+    const bi = $('#c-invia', el); if (bi) bi.onclick = async () => { bi.disabled = true; bi.textContent = 'Invio…'; await svuotaCoda({ avvisa: true }); codaPagina(); };
+    $$('[data-via]', el).forEach(b => b.onclick = async () => {
+      if (!await conferma('Eliminare questa registrazione dal telefono? Non arriverà all\'ufficio.', 'Elimina')) return;
+      await CODA.togli(Number(b.dataset.via)); await aggiornaCoda(); codaPagina();
+    });
+  }
+  const notaCoda = (n, cosa) => n ? `<p class="in-coda">⏳ ${n} ${cosa} senza rete: ${n === 1 ? 'partirà' : 'partiranno'} da ${n === 1 ? 'sola' : 'sole'} appena c'è campo.</p>` : '';
+
   // ---------- File: foto, documenti, spese ----------
+  async function caricaDocumentoSu(file, nomeOrig, { categoria, titolo, cantiereId, giorno }) {
+    const percorso = `cantieri/${cantiereId}/${giorno}/${Date.now()}-${nomeSicuro(file.name || nomeOrig || 'file')}`;
+    await db.caricaFile(percorso, file);
+    return db.inserisci('documenti', { titolo, categoria, cantiere_id: cantiereId, giorno, percorso, nome_file: nomeOrig || file.name, dimensione: file.size, tipo_mime: file.type || '' });
+  }
+  // con la rete si carica subito; senza, la foto (già ridotta e in JPG) resta nel telefono e parte dopo
   async function caricaDocumento(file0, { categoria, titolo }) {
     const file = await comprimi(file0);
-    const percorso = `cantieri/${S.cantiereId}/${S.giorno}/${Date.now()}-${nomeSicuro(file.name || 'file')}`;
-    await db.caricaFile(percorso, file);
-    return db.inserisci('documenti', { titolo, categoria, cantiere_id: S.cantiereId, giorno: S.giorno, percorso, nome_file: file0.name || file.name, dimensione: file.size, tipo_mime: file.type || '' });
+    const blob = new File([file], file.name || file0.name || 'file', { type: file.type || file0.type || '' });
+    return oraOInCoda({ tipo: 'doc', blob, nome: file0.name || file.name, categoria, titolo, cantiereId: S.cantiereId, giorno: S.giorno });
   }
   const link = new Map();
   async function apriFile(percorso) {
@@ -697,18 +810,21 @@
         <label class="btn rosso">Scatta foto<input id="f-scatta" type="file" accept="image/*" capture="environment" hidden></label>
         <label class="btn vuoto">Dalla galleria<input id="f-galleria" type="file" accept="image/*" multiple hidden></label></div>` : ''}
       <div class="miniature">${lista.length ? lista.map(d => `<button class="miniatura" data-percorso="${esc(d.percorso)}" aria-label="${esc(d.titolo)}">foto</button>`).join('') : ''}</div>
-      ${lista.length ? '' : '<p class="vuota">Nessuna foto per questa giornata.</p>'}
+      ${codaDi('doc', v => v.categoria === 'Foto').length ? `<div class="miniature">${codaDi('doc', v => v.categoria === 'Foto').map(v => `<span class="miniatura in-attesa-rete" title="In attesa di rete"><img src="${urlLocale(v)}" alt="Foto in attesa di rete"></span>`).join('')}</div>${notaCoda(codaDi('doc', v => v.categoria === 'Foto').length, 'foto salvate sul telefono')}` : ''}
+      ${lista.length || codaDi('doc', v => v.categoria === 'Foto').length ? '' : '<p class="vuota">Nessuna foto per questa giornata.</p>'}
       <p class="nota">Le foto finiscono nell'archivio del cantiere e nel giornale dei lavori del gestionale.</p>`);
     miniature(el, lista);
     for (const inp of $$('input[type=file]', el)) inp.onchange = async () => {
       const files = [...inp.files]; inp.value = '';
-      let ok = 0;
+      let ok = 0, inCoda = 0;
       for (const [i, f] of files.entries()) {
         avviso(`Carico la foto ${i + 1} di ${files.length}…`, { durata: 2000 });
-        try { await caricaDocumento(f, { categoria: 'Foto', titolo: `Foto ${fmt.data(S.giorno)}` }); ok++; }
+        try { const r = await caricaDocumento(f, { categoria: 'Foto', titolo: `Foto ${fmt.data(S.giorno)}` }); if (r && r.inCoda) inCoda++; else ok++; }
         catch (e) { errore(e); break; }
       }
-      if (ok) { avviso(ok === 1 ? 'Foto caricata' : `${ok} foto caricate`); await caricaGiornata(); fotoPagina(); }
+      if (inCoda) avviso(`${inCoda === 1 ? 'Foto salvata' : inCoda + ' foto salvate'} sul telefono: ${inCoda === 1 ? 'parte da sola' : 'partono da sole'} appena c'è campo`);
+      else if (ok) avviso(ok === 1 ? 'Foto caricata' : `${ok} foto caricate`);
+      if (ok || inCoda) { if (ok) await caricaGiornata(); fotoPagina(); }
     };
   }
 
@@ -722,7 +838,8 @@
         <button class="btn rosso grande" type="submit">Carica</button></form>` : ''}
       <h2 style="font-size:16px">Caricati in questa giornata</h2>
       ${lista.length ? `<ul class="lista">${lista.map(d => `<li><div class="chi"><b>${esc(d.titolo)}</b><span class="stato">${esc(d.categoria)}</span></div>
-        <button class="btn vuoto piccolo" data-apri="${esc(d.percorso)}">Apri</button></li>`).join('')}</ul>` : '<p class="vuota">Nessun documento.</p>'}`);
+        <button class="btn vuoto piccolo" data-apri="${esc(d.percorso)}">Apri</button></li>`).join('')}</ul>` : (codaDi('doc', v => v.categoria !== 'Foto' && v.categoria !== CAT_SPESE).length ? '' : '<p class="vuota">Nessun documento.</p>')}
+      ${codaDi('doc', v => v.categoria !== 'Foto' && v.categoria !== CAT_SPESE).length ? `<ul class="lista">${codaDi('doc', v => v.categoria !== 'Foto' && v.categoria !== CAT_SPESE).map(v => `<li><div class="chi"><b>${esc(v.titolo)}</b><span class="stato">⏳ ${esc(v.categoria)} · in attesa di rete</span></div></li>`).join('')}</ul>` : ''}`);
     $$('[data-apri]', el).forEach(b => b.onclick = () => apriFile(b.dataset.apri));
     const f = $('#d-form', el);
     if (f) f.onsubmit = async e => {
@@ -730,7 +847,7 @@
       const file = $('#d-file', f).files[0], titolo = $('#d-titolo', f).value.trim();
       if (!titolo || !file) return avviso('Scrivi una descrizione e scegli il file.', { errore: true });
       const b = $('button[type=submit]', f); b.disabled = true; b.textContent = 'Caricamento…';
-      try { await caricaDocumento(file, { categoria: $('#d-cat', f).value, titolo }); avviso('Documento caricato'); await caricaGiornata(); documentiPagina(); }
+      try { const r = await caricaDocumento(file, { categoria: $('#d-cat', f).value, titolo }); avviso(r && r.inCoda ? 'Documento salvato sul telefono: parte appena c\'è campo' : 'Documento caricato'); if (!(r && r.inCoda)) await caricaGiornata(); documentiPagina(); }
       catch (err) { b.disabled = false; b.textContent = 'Carica'; errore(err); }
     };
   }
@@ -746,7 +863,8 @@
         <button class="btn rosso grande" type="submit">Registra spesa</button></form>` : ''}
       <h2 style="font-size:16px">Spese della giornata${lista.length ? ' · ' + fmt.euro(tot) : ''}</h2>
       ${lista.length ? `<ul class="lista">${lista.map(d => `<li><div class="chi"><b>${esc(d.titolo.replace(/^Spesa\s*/, ''))}</b></div>
-        <button class="btn vuoto piccolo" data-apri="${esc(d.percorso)}">Scontrino</button></li>`).join('')}</ul>` : '<p class="vuota">Nessuna spesa registrata.</p>'}
+        <button class="btn vuoto piccolo" data-apri="${esc(d.percorso)}">Scontrino</button></li>`).join('')}</ul>` : (codaDi('doc', v => v.categoria === CAT_SPESE).length ? '' : '<p class="vuota">Nessuna spesa registrata.</p>')}
+      ${codaDi('doc', v => v.categoria === CAT_SPESE).length ? `<ul class="lista">${codaDi('doc', v => v.categoria === CAT_SPESE).map(v => `<li><div class="chi"><b>${esc(v.titolo.replace(/^Spesa\s*/, ''))}</b><span class="stato">⏳ in attesa di rete</span></div></li>`).join('')}</ul>` : ''}
       <p class="nota">Lo scontrino arriva all'ufficio nei documenti del cantiere, che lo registra nei costi.</p>`);
     $$('[data-apri]', el).forEach(b => b.onclick = () => apriFile(b.dataset.apri));
     const f = $('#s-form', el);
@@ -757,7 +875,7 @@
       if (!cosa || !file) return avviso('Scrivi cosa hai pagato e aggiungi la foto dello scontrino.', { errore: true });
       const b = $('button[type=submit]', f); b.disabled = true; b.textContent = 'Caricamento…';
       const importo = imp.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      try { await caricaDocumento(file, { categoria: CAT_SPESE, titolo: `Spesa € ${importo} – ${cosa}` }); avviso('Spesa registrata'); await caricaGiornata(); spesePagina(); }
+      try { const r = await caricaDocumento(file, { categoria: CAT_SPESE, titolo: `Spesa € ${importo} – ${cosa}` }); avviso(r && r.inCoda ? 'Spesa salvata sul telefono: parte appena c\'è campo' : 'Spesa registrata'); if (!(r && r.inCoda)) await caricaGiornata(); spesePagina(); }
       catch (err) { b.disabled = false; b.textContent = 'Registra spesa'; errore(err); }
     };
   }
@@ -807,7 +925,8 @@
   // Qui si vedono e si registrano SOLO quantità: prezzi e importi restano in ufficio.
   const num = n => (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('it-IT');
   function contiVoce(v) {
-    const inViaggio = S.inviate.filter(r => r.voce_id === v.id).reduce((a, r) => a + Number(r.quantita), 0);
+    const inViaggio = S.inviate.filter(r => r.voce_id === v.id).reduce((a, r) => a + Number(r.quantita), 0)
+      + S.coda.filter(x => x.tipo === 'quantita' && x.dati.voce_id === v.id).reduce((a, x) => a + Number(x.dati.quantita), 0);
     const fatti = Number(v.quantita_eseguita) || 0, prev = Number(v.quantita_prevista) || 0;
     const attesa = (Number(v.quantita_in_attesa) || 0) + inViaggio;
     return { prev, fatti, attesa, residui: prev - fatti, perc: prev ? Math.min(100, Math.round(fatti / prev * 100)) : 0 };
@@ -839,13 +958,14 @@
     const nomeVoce = id => { const v = S.voci.find(x => x.id === id); return v ? v.descrizione : 'Voce'; };
     const umVoce = id => { const v = S.voci.find(x => x.id === id); return v ? v.um || '' : ''; };
     const righe = [
+      ...S.coda.filter(x => x.tipo === 'quantita' && x.cantiereId === S.cantiereId).map(x => ({ ...x.dati, id: 'c' + x.id, creato_il: new Date(x.creato).toISOString(), stato: 'telefono', chi: (S.profilo && S.profilo.nome) || 'Tu' })),
       ...S.inviate.map(r => ({ ...r, stato: 'invio', chi: (S.profilo && S.profilo.nome) || 'Tu' })),
       ...S.registrazioni
     ].filter(r => voceId == null || r.voce_id === voceId)
      .sort((a, b) => String(b.giorno).localeCompare(String(a.giorno)) || String(b.creato_il).localeCompare(String(a.creato_il)))
      .slice(0, max || 1e9);
     if (!righe.length) return '<p class="vuota">Nessuna registrazione.</p>';
-    const etich = r => r.annullata ? ['Annullata dall\'ufficio', 'annullata'] : r.stato === 'invio' ? ['In invio all\'ufficio', 'attesa']
+    const etich = r => r.annullata ? ['Annullata dall\'ufficio', 'annullata'] : r.stato === 'telefono' ? ['Sul telefono: parte appena c\'è campo', 'attesa'] : r.stato === 'invio' ? ['In invio all\'ufficio', 'attesa']
       : r.stato === 'da_approvare' ? ['Oltre il previsto: in attesa dell\'ufficio', 'attesa'] : r.stato === 'rifiutata' ? ['Non accettata dall\'ufficio', 'annullata']
       : r.tipo === 'rettifica' ? ['Correzione dell\'ufficio', ''] : ['Confermata', 'ok'];
     return `<ul class="lista registrazioni">${righe.map(r => { const [t, c] = etich(r); return `<li class="${r.annullata || r.stato === 'rifiutata' ? 'barrata' : ''}">
@@ -879,10 +999,11 @@
       if (oltre && !await conferma(`Così superate il previsto (residui ${num(Math.max(0, k.residui - k.attesa))} ${v.um || ''}). Mando la quantità all'ufficio come richiesta da approvare?`, 'Manda la richiesta')) return;
       const b = $('#r-ok', f.el); b.disabled = true; b.textContent = 'Invio…';
       try {
-        await db.inserisci('app_avanzamenti', { cantiere_id: S.cantiereId, voce_id: v.id, giorno: S.giorno, quantita: n, nota: $('#r-n', f.el).value.trim() });
+        const r = await oraOInCoda({ tipo: 'quantita', voce: v.descrizione, dati: { cantiere_id: S.cantiereId, voce_id: v.id, giorno: S.giorno, quantita: n, nota: $('#r-n', f.el).value.trim() }, cantiereId: S.cantiereId, giorno: S.giorno });
         f.chiudi();
-        await caricaAvanzamento().catch(() => {}); avanzamentoPagina();
-        avviso(oltre ? 'Richiesta mandata: l\'ufficio deve approvarla' : 'Quantità registrata');
+        if (!(r && r.inCoda)) await caricaAvanzamento().catch(() => {});
+        avanzamentoPagina();
+        avviso(r && r.inCoda ? 'Quantità salvata sul telefono: parte appena c\'è campo' : oltre ? 'Richiesta mandata: l\'ufficio deve approvarla' : 'Quantità registrata');
       } catch (err) { b.disabled = false; b.textContent = 'Salva'; errore(err); }
     };
   }
@@ -1043,6 +1164,7 @@
   }
 
   const PAGINE = {
+    coda: codaPagina,
     presenze, mezzi, meteo,
     lavorazioni: testoGiornale('lavorazioni', 'Lavorazioni', 'Lavorazioni eseguite oggi', 'es. Posa barriera H2 bordo ponte, km 12+300 – 12+450'),
     materiali: testoGiornale('materiali', 'Materiali', 'Materiali arrivati o usati', 'es. Arrivati 40 paletti C120, usati 25 sacchi di cemento'),

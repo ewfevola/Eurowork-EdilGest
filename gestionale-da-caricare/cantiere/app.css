@@ -75,7 +75,10 @@ h1, h2, h3 { margin: 0; }
 .btn:disabled { opacity: .5; }
 .campo { display: flex; flex-direction: column; gap: 6px; }
 .campo label { font-size: 14px; font-weight: 700; }
-input, select, textarea { width: 100%; min-height: 48px; padding: 10px 12px; border: 1px solid #C9C6BF; border-radius: 12px; background: #fff; font-size: 16px; }
+input, select, textarea { width: 100%; min-height: 48px; padding: 10px 12px; border: 1px solid #C9C6BF; border-radius: 12px; background: #fff; color: #1d1d1f; caret-color: #1d1d1f; font-size: 16px; }
+/* i campi restano chiari anche dove lo sfondo è scuro (pagina di accesso): il testo scritto deve essere scuro, non bianco */
+input::placeholder, textarea::placeholder { color: #8a8a8e; }
+input:-webkit-autofill { -webkit-text-fill-color: #1d1d1f; }
 textarea { min-height: 140px; resize: vertical; line-height: 1.45; }
 
 /* ---------- Pagine dei moduli ---------- */
@@ -180,3 +183,12 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .etichetta-stato.ok { background: var(--verde-chiaro); color: var(--verde); }
 .etichetta-stato.attesa { background: #FFF3D6; color: #8a5a00; }
 .etichetta-stato.annullata { background: var(--rosso-chiaro); color: var(--rosso-scuro); }
+
+/* Coda "Da inviare" (registrazioni fatte senza rete) */
+.chip-rete.con-coda { background: #FFF3D6; color: #8a5a00; cursor: pointer; }
+.chip-rete.con-coda::before { background: #e0a92b; }
+.banner-coda { background: #FFF3D6; color: #5c3d00; }
+.in-coda { margin: 8px 0; font-size: 13px; color: #8a5a00; }
+.miniatura.in-attesa-rete { position: relative; display: block; overflow: hidden; }
+.miniatura.in-attesa-rete img { width: 100%; height: 100%; object-fit: cover; opacity: .6; }
+.miniatura.in-attesa-rete::after { content: '⏳'; position: absolute; right: 4px; bottom: 4px; font-size: 16px; }
