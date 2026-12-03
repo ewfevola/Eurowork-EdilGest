@@ -193,8 +193,8 @@
     try {
       const [p] = await conCopia('profilo', () => db.lista('profili', { eq: { id: db.utente.id }, limite: 1 }));
       if (!p || !p.attivo) {
-        app().innerHTML = `<div class="accesso"><form><div class="marchio"><i>E</i>EUROWORK</div><h1>Account in attesa</h1>
-          <p>Il tuo account esiste ma non è ancora stato attivato. Chiedi all'ufficio di attivarlo nel gestionale, sezione Utenti.</p>
+        app().innerHTML = `<div class="accesso"><form><div class="marchio"><i>E</i>EUROWORK</div><h1>Accesso non abilitato</h1>
+          <p>Il tuo account non è abilitato all'App Cantiere. Chiedi all'ufficio di mettere la spunta "App Cantiere" sul tuo account (gestionale, sezione Utenti).</p>
           <button class="btn vuoto grande" type="button" id="b-esci">Esci</button></form></div>`;
         $('#b-esci').onclick = async () => { await db.esci(); accesso(); };
         return;
@@ -392,7 +392,7 @@
           <span class="testi"><span class="etichetta">Cantiere${S.cantieri.length > 1 ? ' · tocca per cambiare' : ''}</span><b>${esc(c.nome)}</b>
             <span class="sotto">${esc([c.codice, c.comune].filter(Boolean).join(' · ') || ' ')}</span></span>
           ${S.cantieri.length > 1 ? svg(ICONE.giu, 20) : ''}</button>` :
-          `<div class="scheda-cantiere"><span class="testi"><b>Nessun cantiere aperto</b><span class="sotto">Chiedi all'ufficio di aprirne uno nel gestionale.</span></span></div>`}
+          `<button class="scheda-cantiere" id="b-cantiere"><span class="testi"><b>Nessun cantiere aperto</b><span class="sotto">Tocca qui per proporne uno nuovo all'ufficio.</span></span></button>`}
         ${S.coda.length ? `<div class="banner banner-coda"><span>⏳ <b>${S.coda.length}</b> ${S.coda.length === 1 ? 'cosa registrata' : 'cose registrate'} senza rete ${S.coda.length === 1 ? 'è' : 'sono'} sul telefono: ${S.coda.length === 1 ? 'parte' : 'partono'} da sole appena c'è campo.</span><button data-vai="coda">Vedi</button></div>` : ''}
         ${S.giorno !== oggi() ? `<div class="banner">Stai compilando la giornata di ${esc(fmt.dataLunga(S.giorno))}.<button id="b-torna-oggi">Torna a oggi</button></div>` : ''}
         ${mostraInstalla ? `<div class="banner"><span>${S.installa ? 'Installa l\'app sul telefono per aprirla con un tocco.' : 'Per installarla: tocca <b>Condividi</b> e poi <b>Aggiungi alla schermata Home</b>.'}</span>
@@ -421,12 +421,69 @@
 
   function sceltaCantiere() {
     const f = foglio(`<h2>Scegli il cantiere</h2>${S.cantieri.map(c => `<button class="opzione ${c.id === S.cantiereId ? 'attiva' : ''}" data-id="${c.id}">
-      <b>${esc(c.nome)}</b><small>${esc([c.codice, c.comune, c.responsabile_id === S.profilo.id ? 'sei il responsabile' : ''].filter(Boolean).join(' · '))}</small></button>`).join('')}`);
+      <b>${esc(c.nome)}</b><small>${esc([c.codice, c.comune, c.responsabile_id === S.profilo.id ? 'sei il responsabile' : ''].filter(Boolean).join(' · '))}</small></button>`).join('')}
+      <button class="btn vuoto grande" type="button" id="b-proponi">＋ Proponi un nuovo cantiere</button>
+      <div id="mie-proposte"></div>`);
     $$('[data-id]', f.el).forEach(b => b.onclick = async () => {
       f.chiudi();
       S.cantiereId = Number(b.dataset.id); memo.scrivi('cantiere', S.cantiereId);
       await ricarica(false);
     });
+    $('#b-proponi', f.el).onclick = () => { f.chiudi(); proponiCantiere(); };
+    mieProposte($('#mie-proposte', f.el));
+  }
+
+  // ---------- nuovo cantiere proposto dal cantiere: lo approva l'ufficio nel gestionale ----------
+  const STATO_PROP = { in_attesa: ['In attesa dell\'ufficio', 'giallo'], approvato: ['Approvato', 'verde'], rifiutato: ['Rifiutato', 'rosso'] };
+  async function mieProposte(box) {
+    if (!box) return;
+    let l = [];
+    try { l = await db.lista('app_cantieri_proposti', { eq: { proposto_da: io() }, ordina: 'creato_il.desc', limite: 10 }); } catch { return; }
+    if (!l.length) return;
+    box.innerHTML = `<h3 class="prop-tit">Le tue proposte</h3><ul class="lista prop-lista">${l.map(p => { const [t, col] = STATO_PROP[p.stato] || [p.stato, 'giallo'];
+      return `<li><div class="chi"><b>${esc(p.nome)}</b><small>${esc(fmt.dataLunga(String(p.creato_il).slice(0, 10)))}${p.stato === 'rifiutato' && p.motivo ? ' · motivo: ' + esc(p.motivo) : ''}${p.stato === 'approvato' ? ' · lo trovi nell\'elenco dei cantieri' : ''}</small></div><span class="prop-stato ${col}">${esc(t)}</span></li>`; }).join('')}</ul>`;
+  }
+  function proponiCantiere() {
+    let pos = null;
+    const f = foglio(`<h2>Proponi un nuovo cantiere</h2>
+      <p class="nota">L'ufficio lo controlla e lo approva: finché non è approvato non si possono registrare presenze o rapportini.</p>
+      <form id="f-prop" novalidate>
+        <div class="campo"><label for="pr-nome">Nome del cantiere *</label><input id="pr-nome" required maxlength="200" placeholder="es. Barriere SS 113 km 12"></div>
+        <div class="campo"><label for="pr-comune">Comune</label><input id="pr-comune" maxlength="120"></div>
+        <div class="campo"><label for="pr-ind">Indirizzo o località</label><input id="pr-ind" maxlength="300"></div>
+        <div class="campo"><label for="pr-cli">Cliente / committente (se lo sai)</label><input id="pr-cli" maxlength="200"></div>
+        <div class="campo"><label for="pr-note">Note per l'ufficio</label><textarea id="pr-note" rows="3" maxlength="1000" placeholder="Lavori da fare, chi l'ha chiesto, quando si inizia…"></textarea></div>
+        <button class="btn vuoto grande" type="button" id="pr-gps">📍 Aggiungi la mia posizione</button>
+        <p class="nota" id="pr-pos" hidden></p>
+        <button class="btn rosso grande" type="submit">Manda all'ufficio</button>
+        <button class="btn vuoto grande" type="button" data-no>Annulla</button>
+      </form>`);
+    $('[data-no]', f.el).onclick = f.chiudi;
+    $('#pr-gps', f.el).onclick = e => {
+      const b = e.currentTarget, out = $('#pr-pos', f.el);
+      if (!navigator.geolocation) return errore(new Error('Questo telefono non dà la posizione'));
+      b.disabled = true; b.textContent = 'Cerco la posizione…';
+      navigator.geolocation.getCurrentPosition(p => {
+        pos = { lat: p.coords.latitude, lng: p.coords.longitude };
+        out.hidden = false; out.textContent = `Posizione aggiunta (precisione circa ${Math.round(p.coords.accuracy)} m).`;
+        b.textContent = '📍 Posizione aggiunta'; b.disabled = false;
+      }, err => { b.disabled = false; b.textContent = '📍 Aggiungi la mia posizione'; errore(new Error(err.code === 1 ? 'Permesso della posizione negato: puoi mandare la proposta anche senza' : 'Posizione non trovata: riprova all\'aperto o manda senza')); },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+    };
+    $('#f-prop', f.el).onsubmit = async e => {
+      e.preventDefault();
+      const v = id => $(id, f.el).value.trim(), nome = v('#pr-nome');
+      if (nome.length < 2) { $('#pr-nome', f.el).focus(); return errore(new Error('Scrivi il nome del cantiere')); }
+      const b = $('[type=submit]', f.el); b.disabled = true; b.textContent = 'Invio…';
+      try {
+        await db.inserisci('app_cantieri_proposti', { nome, comune: v('#pr-comune'), indirizzo: v('#pr-ind'), cliente: v('#pr-cli'), note: v('#pr-note'),
+          lat: pos ? pos.lat : null, lng: pos ? pos.lng : null, proposto_da: io(), proposto_da_nome: (S.profilo && (S.profilo.nome || S.profilo.email)) || '' });
+        f.chiudi(); avviso('Proposta mandata all\'ufficio: quando la approvano il cantiere compare qui');
+      } catch (x) {
+        b.disabled = false; b.textContent = 'Manda all\'ufficio';
+        errore(/fetch|network|rete/i.test(x.message || '') ? new Error('Serve internet per proporre un cantiere: riprova quando c\'è campo') : x);
+      }
+    };
   }
 
   function sceltaGiorno() {

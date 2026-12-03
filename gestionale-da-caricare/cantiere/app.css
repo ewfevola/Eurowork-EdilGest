@@ -192,3 +192,13 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .miniatura.in-attesa-rete { position: relative; display: block; overflow: hidden; }
 .miniatura.in-attesa-rete img { width: 100%; height: 100%; object-fit: cover; opacity: .6; }
 .miniatura.in-attesa-rete::after { content: '⏳'; position: absolute; right: 4px; bottom: 4px; font-size: 16px; }
+/* proposte di nuovi cantieri */
+.prop-tit { margin: 18px 0 8px; font-size: 16px; }
+.prop-lista li { min-height: 56px; }
+.prop-lista .chi { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.prop-lista small { color: var(--grigio); }
+.prop-stato { flex: none; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; }
+.prop-stato.giallo { background: #fff3d6; color: #8a5a00; }
+.prop-stato.verde { background: #e3f5e8; color: #1a7f37; }
+.prop-stato.rosso { background: #fde6e6; color: #b3261e; }
+#f-prop { display: flex; flex-direction: column; gap: 12px; }
