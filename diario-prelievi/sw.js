@@ -1,7 +1,7 @@
 // Tiene una copia dei file dell'app sul telefono (così si apre anche con poco campo).
 // I prelievi NON passano di qui: stanno su Supabase.
 // Quando modifichi l'app, aumenta il numero di VERSIONE.
-const VERSIONE = 'prelievi-v1';
+const VERSIONE = 'prelievi-v2';
 const FILE = ['./', './index.html', './app.css', './app.js', './js/db.js', './config.js', './manifest.webmanifest',
   './icone/icona-192.png', './icone/icona-512.png', './icone/apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSIONE).then(c => c.addAll(FILE)).then(() => self.skipWaiting())); });

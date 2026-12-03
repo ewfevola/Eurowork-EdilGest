@@ -67,10 +67,12 @@
   }
 
   // ---------- accesso ----------
+  // gli account del Diario sono separati da quelli dell'App Cantiere: su Supabase hanno l'email con "+diario" (es. mario+diario@eurowork.it)
+  const emailDiario = e => String(e || '').trim().toLowerCase().replace(/^([^@+\s]+)(?:\+[^@]*)?@/, '$1+diario@');
   function accesso(msg) {
     $('#app').innerHTML = `<div class="accesso"><form id="f-acc" novalidate>
       <div class="marchio"><i>€</i> Diario Prelievi</div>
-      <p>Accedi con lo stesso account del gestionale e dell'App Cantiere.</p>
+      <p>Accedi con la tua email e la <b>password del Diario</b> (è diversa da quella dell'App Cantiere: te la dà l'ufficio).</p>
       ${msg ? `<p class="msg-err">${esc(msg)}</p>` : ''}
       <label for="a-email">Email</label><input id="a-email" type="email" autocomplete="username" inputmode="email" required>
       <label for="a-pw">Password</label><input id="a-pw" type="password" autocomplete="current-password" required>
@@ -81,7 +83,7 @@
     $('#f-acc').onsubmit = async e => {
       e.preventDefault();
       const b = $('button[type=submit]', e.target); b.disabled = true; b.textContent = 'Accesso…';
-      try { await db.accedi($('#a-email').value.trim(), $('#a-pw').value); await avvio(); }
+      try { await db.accedi(emailDiario($('#a-email').value), $('#a-pw').value); await avvio(); }
       catch (x) { b.disabled = false; b.textContent = 'Accedi'; errore(x); }
     };
   }
@@ -95,7 +97,7 @@
       if (/dp_io|Could not find|PGRST202/i.test(e.message)) return blocco('App non ancora pronta', 'Su Supabase manca lo script diario-prelievi.sql: chiedi all\'ufficio di lanciarlo.');
       return blocco('Nessuna connessione', 'Per il Diario Prelievi serve internet. Riprova quando c\'è campo.', true);
     }
-    if (!S.permessi || !S.permessi.usa) return blocco('Accesso non abilitato', 'Il tuo account non è abilitato al Diario Prelievi. Chiedi all\'ufficio di abilitarlo (nell\'app, pagina "Permessi").');
+    if (!S.permessi || !S.permessi.usa) return blocco('Accesso non abilitato', 'Il tuo account non è abilitato al Diario Prelievi. Chiedi all\'ufficio di abilitarlo (nel Diario, pagina "Permessi").');
     S.io = db.utente && db.utente.id;
     if (S.permessi.vede_tutti) { try { S.nomi = new Map((await db.rpc('dp_nomi')).map(x => [x.id, x.nome])); } catch {} }
     else S.persona = '';
@@ -218,7 +220,7 @@
     let l;
     try { l = await db.rpc('dp_utenti'); } catch (e) { return errore(e); }
     const f = foglio(`<h2>Permessi</h2>
-      <p class="nota">Decidi chi può usare il Diario Prelievi e chi vede i prelievi di <b>tutti</b>. Gli account dell'ufficio possono sempre tutto. Le modifiche si salvano subito.</p>
+      <p class="nota">Decidi chi può usare il Diario Prelievi e chi vede i prelievi di <b>tutti</b>. Gli account dell'ufficio possono sempre tutto. Le modifiche si salvano subito. Qui compare solo chi ha l'account del Diario: si crea dal gestionale, in Utenti → pulsante <b>App</b>.</p>
       <ul class="lista permessi">${l.map(u => `<li data-u="${esc(u.id)}"><div class="chi"><b>${esc(u.nome)}</b><small>${esc(u.email)}${u.admin ? ' · ufficio' : ''}</small></div>
         ${u.admin ? '<span class="sempre">Sempre</span>' : `<label class="sw"><input type="checkbox" data-k="usa" ${u.puo_usare ? 'checked' : ''}> Usa</label><label class="sw"><input type="checkbox" data-k="vede" ${u.vede_tutti ? 'checked' : ''} ${u.puo_usare ? '' : 'disabled'}> Vede tutti</label>`}</li>`).join('')}</ul>
       <button class="btn vuoto grande" data-no>Chiudi</button>`);
