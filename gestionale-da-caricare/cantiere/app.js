@@ -1,7 +1,7 @@
 // EUROWORK – App di cantiere.
 // Usa lo stesso database del gestionale EdilGest (tabelle cantieri, lavoratori,
 // timbrature, ore_mezzi, giornale, documenti): quello che il capocantiere
-// registra qui compare subito in ufficio, nelle sezioni Presenze, Giornale dei lavori e Documenti.
+// registra qui compare subito in ufficio, nelle sezioni Presenze, Rapportino dei lavori e Documenti.
 (function () {
   'use strict';
 
@@ -332,6 +332,7 @@
   const foto = () => S.docs.filter(d => d.categoria === 'Foto');
   const spese = () => S.docs.filter(d => d.categoria === CAT_SPESE);
   const altriDoc = () => S.docs.filter(d => d.categoria !== 'Foto' && d.categoria !== CAT_SPESE);
+  const PAGATORI = ['Raffaele', 'Paolo', 'Ferdinando'];
   const importoSpesa = d => { const m = /€\s*([\d.,]+)/.exec(d.titolo || ''); return m ? leggiNumero(m[1]) || 0 : 0; };
   const gv = campo => (S.giornale && S.giornale[campo]) || '';
   function turni() {
@@ -353,14 +354,14 @@
   // ---------- Moduli della home ----------
   const MODULI = [
     { k: 'presenze', t: 'Presenze', s: () => { const n = persone(); return n ? { ok: true, x: `${n} ${n === 1 ? 'persona' : 'persone'} · ${dentroQui().length} dentro` } : { x: eOggi() ? 'Timbra entrate e uscite' : 'Nessuna' }; } },
-    { k: 'mezzi', t: 'Mezzi e attrezzature', s: () => { const h = S.oreMezzi.reduce((a, o) => a + Number(o.ore), 0); return S.oreMezzi.length ? { ok: true, x: `${fmt.ore(h)} ore` } : { x: 'Ore di lavoro' }; } },
+    { k: 'mezzi', t: 'Mezzi', s: () => { const h = S.oreMezzi.reduce((a, o) => a + Number(o.ore), 0); return S.oreMezzi.length ? { ok: true, x: `${fmt.ore(h)} ore` } : { x: 'Ore di lavoro' }; } },
     { k: 'meteo', t: 'Meteo', s: () => gv('meteo') ? { ok: true, x: gv('meteo') } : { x: 'Da indicare' } },
-    { k: 'lavorazioni', t: 'Lavorazioni', s: () => gv('lavorazioni') ? { ok: true, x: 'Compilate' } : { x: 'Cosa si è fatto' } },
-    { k: 'materiali', t: 'Materiali', s: () => gv('materiali') ? { ok: true, x: 'Compilati' } : { x: 'Arrivati o usati' } },
+    { k: 'avanzamento', t: 'Lavorazioni eseguite', s: () => { const n = S.registrazioni.filter(r => r.giorno === S.giorno && !r.annullata).length + S.inviate.filter(r => r.giorno === S.giorno).length; return n ? { ok: true, x: `${n} ${n === 1 ? 'registrazione' : 'registrazioni'}` } : { x: S.voci.length ? 'Pali, metri, pezzi…' : 'Nessuna voce' }; } },
+    { k: 'materiali', t: 'Materiali e attrezzature', s: () => gv('materiali') ? { ok: true, x: 'Compilati' } : { x: 'Arrivati o usati' } },
     { k: 'foto', t: 'Foto', s: () => foto().length ? { ok: true, x: `${foto().length} foto` } : { x: 'Del cantiere' } },
     { k: 'documenti', t: 'DDT e documenti', s: () => altriDoc().length ? { ok: true, x: `${altriDoc().length} file` } : { x: 'Bolle, verbali' } },
     { k: 'spese', t: 'Spese', s: () => spese().length ? { ok: true, x: fmt.euro(spese().reduce((a, d) => a + importoSpesa(d), 0)) } : { x: 'Scontrini' } },
-    { k: 'avanzamento', t: 'Quantità eseguite', s: () => { const n = S.registrazioni.filter(r => r.giorno === S.giorno && !r.annullata).length + S.inviate.filter(r => r.giorno === S.giorno).length; return n ? { ok: true, x: `${n} ${n === 1 ? 'registrazione' : 'registrazioni'}` } : { x: S.voci.length ? 'Pali, metri, pezzi…' : 'Nessuna voce' }; } },
+    { k: 'lavorazioni', t: 'Lavorazioni extra', s: () => gv('lavorazioni') ? { ok: true, x: 'Compilate' } : { x: 'Fuori preventivo' } },
     { k: 'note', t: 'Note e problemi', s: () => gv('note') ? { ok: true, x: 'Scritte' } : { x: 'Visite, guasti' } }
   ];
 
@@ -655,7 +656,7 @@
     const ed = modificabile();
     const nome = id => { const m = S.mezzi.find(x => x.id === id); return m ? m.nome + (m.targa ? ` (${m.targa})` : '') : 'Mezzo #' + id; };
     const tot = S.oreMezzi.reduce((a, o) => a + Number(o.ore), 0);
-    const el = pagina('Mezzi e attrezzature', `${avvisoLettura()}
+    const el = pagina('Mezzi', `${avvisoLettura()}
       ${ed && S.mezzi.length ? `<form class="pannello" id="m-form">
         <h2>Aggiungi ore di lavoro</h2>
         <div class="campo"><label for="m-mezzo">Mezzo o attrezzatura</label><select id="m-mezzo">${S.mezzi.map(m => `<option value="${m.id}">${esc(m.nome)}${m.targa ? ' (' + esc(m.targa) + ')' : ''}${m.tipo === 'attrezzatura' ? ' · attrezzatura' : ''}</option>`).join('')}</select></div>
@@ -691,7 +692,7 @@
     });
   }
 
-  // ---------- Giornale dei lavori (meteo, lavorazioni, materiali, note) ----------
+  // ---------- Rapportino dei lavori (meteo, lavorazioni extra, materiali, note) ----------
   // per la coda: il giornale di un altro giorno/cantiere si cerca e si aggiorna (o si crea)
   async function salvaGiornaleSu(campi, cantiereId, giorno) {
     if (cantiereId === S.cantiereId && giorno === S.giorno) return salvaGiornaleOra(campi);
@@ -727,7 +728,7 @@
   function meteo() {
     const ed = modificabile();
     const el = pagina('Meteo', `${avvisoLettura()}
-      <p class="nota">Tocca il tempo di oggi in cantiere: finisce nel giornale dei lavori.</p>
+      <p class="nota">Tocca il tempo di oggi in cantiere: finisce nel rapportino dei lavori.</p>
       <div class="scelte">${METEO.map(([v, e]) => `<button class="scelta ${gv('meteo') === v ? 'attiva' : ''}" data-m="${esc(v)}" ${ed ? '' : 'disabled'} aria-pressed="${gv('meteo') === v}"><span aria-hidden="true">${e}</span>${esc(v)}</button>`).join('')}</div>
       ${ed && eOggi() ? '<button class="btn vuoto grande" id="b-gps">Rileva il meteo dalla posizione</button><p class="nota">Usa il GPS del telefono e il servizio gratuito Open-Meteo.</p>' : ''}`);
     async function scegli(v) {
@@ -763,7 +764,7 @@
           <textarea id="t-testo" placeholder="${esc(esempio)}" ${ed ? '' : 'disabled'}></textarea></div>
           ${bozza != null && bozza !== gv(campo) ? '<p class="nota">Bozza non ancora salvata, recuperata da questo telefono.</p>' : ''}
           ${ed ? '<button class="btn rosso grande" type="submit">Salva</button>' : ''}</form>
-        <p class="nota">Quello che scrivi compare nel giornale dei lavori del gestionale, che l'ufficio stampa in PDF.</p>`);
+        <p class="nota">Quello che scrivi compare nel rapportino dei lavori del gestionale, che l'ufficio stampa in PDF.</p>`);
       const ta = $('#t-testo', el);
       ta.value = bozza != null ? bozza : gv(campo);
       ta.addEventListener('input', () => memo.scrivi(kb, ta.value));
@@ -905,7 +906,7 @@
       <div class="miniature">${lista.length ? lista.map(d => `<span class="miniatura-box"><button class="miniatura" data-percorso="${esc(d.percorso)}" aria-label="${esc(d.titolo)}">foto</button>${puoEliminare(d) ? `<button class="miniatura-x" data-elimina="${d.id}" aria-label="Elimina questa foto">×</button>` : ''}</span>`).join('') : ''}</div>
       ${codaDi('doc', v => v.categoria === 'Foto').length ? `<div class="miniature">${codaDi('doc', v => v.categoria === 'Foto').map(v => `<span class="miniatura in-attesa-rete" title="In attesa di rete"><img src="${urlLocale(v)}" alt="Foto in attesa di rete"></span>`).join('')}</div>${notaCoda(codaDi('doc', v => v.categoria === 'Foto').length, 'foto salvate sul telefono')}` : ''}
       ${lista.length || codaDi('doc', v => v.categoria === 'Foto').length ? '' : '<p class="vuota">Nessuna foto per questa giornata.</p>'}
-      <p class="nota">Le foto finiscono nell'archivio del cantiere e nel giornale dei lavori del gestionale.${lista.some(puoEliminare) ? ' Le tue foto delle ultime 24 ore si eliminano con la <b>×</b>.' : ''}</p>`);
+      <p class="nota">Le foto finiscono nell'archivio del cantiere e nel rapportino dei lavori del gestionale.${lista.some(puoEliminare) ? ' Le tue foto delle ultime 24 ore si eliminano con la <b>×</b>.' : ''}</p>`);
     miniature(el, lista);
     $$('[data-elimina]', el).forEach(b => b.onclick = () => eliminaDoc(b.dataset.elimina, 'la foto', fotoPagina));
     for (const inp of $$('input[type=file]', el)) inp.onchange = async () => {
@@ -954,6 +955,8 @@
       ${ed ? `<form class="pannello" id="s-form"><h2>Nuova spesa</h2>
         <div class="campo"><label for="s-importo">Importo in euro</label><input id="s-importo" inputmode="decimal" placeholder="es. 45,90" required></div>
         <div class="campo"><label for="s-cosa">Cosa hai pagato</label><input id="s-cosa" placeholder="es. gasolio generatore, bulloneria" required></div>
+        <div class="campo" role="group" aria-labelledby="s-chi-t"><span class="campo-titolo" id="s-chi-t">Chi l'ha pagata? <small>(facoltativo)</small></span>
+          <div class="scelte pagatori">${PAGATORI.map(n => `<button type="button" class="scelta" data-pagatore="${esc(n)}" aria-pressed="false">${esc(n)}</button>`).join('')}</div></div>
         <div class="campo"><label for="s-foto">Foto dello scontrino o della ricevuta</label><input id="s-foto" type="file" accept="image/*,application/pdf" required></div>
         <button class="btn rosso grande" type="submit">Registra spesa</button></form>` : ''}
       <h2 style="font-size:16px">Spese della giornata${lista.length ? ' · ' + fmt.euro(tot) : ''}</h2>
@@ -964,6 +967,11 @@
     $$('[data-apri]', el).forEach(b => b.onclick = () => apriFile(b.dataset.apri));
     $$('[data-elimina]', el).forEach(b => b.onclick = () => eliminaDoc(b.dataset.elimina, 'la spesa', spesePagina));
     const f = $('#s-form', el);
+    let pagatore = '';
+    if (f) $$('[data-pagatore]', f).forEach(b => b.onclick = () => {
+      pagatore = pagatore === b.dataset.pagatore ? '' : b.dataset.pagatore;   // ritocco = tolgo la scelta
+      $$('[data-pagatore]', f).forEach(x => { const on = x.dataset.pagatore === pagatore; x.classList.toggle('attiva', on); x.setAttribute('aria-pressed', on); });
+    });
     if (f) f.onsubmit = async e => {
       e.preventDefault();
       const imp = leggiNumero($('#s-importo', f).value), cosa = $('#s-cosa', f).value.trim(), file = $('#s-foto', f).files[0];
@@ -971,16 +979,27 @@
       if (!cosa || !file) return avviso('Scrivi cosa hai pagato e aggiungi la foto dello scontrino.', { errore: true });
       const b = $('button[type=submit]', f); b.disabled = true; b.textContent = 'Caricamento…';
       const importo = imp.toLocaleString('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      try { const r = await caricaDocumento(file, { categoria: CAT_SPESE, titolo: `Spesa € ${importo} – ${cosa}` }); avviso(r && r.inCoda ? 'Spesa salvata sul telefono: parte appena c\'è campo' : 'Spesa registrata'); if (!(r && r.inCoda)) await caricaGiornata(); spesePagina(); }
+      try { const r = await caricaDocumento(file, { categoria: CAT_SPESE, titolo: `Spesa € ${importo} – ${cosa}${pagatore ? ' · pagata da ' + pagatore : ''}` }); avviso(r && r.inCoda ? 'Spesa salvata sul telefono: parte appena c\'è campo' : 'Spesa registrata'); if (!(r && r.inCoda)) await caricaGiornata(); spesePagina(); }
       catch (err) { b.disabled = false; b.textContent = 'Registra spesa'; errore(err); }
     };
+  }
+
+  // Lavorazioni eseguite nella giornata: quantità per voce (mai prezzi)
+  function lavorazioniEseguiteOggi() {
+    const tot = new Map();
+    const aggiungi = (id, q) => tot.set(id, (tot.get(id) || 0) + (Number(q) || 0));
+    S.registrazioni.filter(r => r.giorno === S.giorno && !r.annullata && r.stato !== 'rifiutata').forEach(r => aggiungi(r.voce_id, r.quantita));
+    S.inviate.filter(r => r.giorno === S.giorno).forEach(r => aggiungi(r.voce_id, r.quantita));
+    S.coda.filter(x => x.tipo === 'quantita' && x.cantiereId === S.cantiereId && x.dati.giorno === S.giorno).forEach(x => aggiungi(x.dati.voce_id, x.dati.quantita));
+    return [...tot].map(([id, q]) => { const v = S.voci.find(x => x.id === id); return `${v ? v.descrizione : 'Voce'}: ${num(q)} ${v && v.um ? v.um : ''}`.trim(); });
   }
 
   // ---------- Riepilogo della giornata ----------
   function riepilogo() {
     const c = cantiere(), t = turni();
     const nomeMezzo = id => { const m = S.mezzi.find(x => x.id === id); return m ? m.nome : 'Mezzo #' + id; };
-    const mancano = MODULI.filter(m => !m.s().ok && !['documenti', 'spese', 'note'].includes(m.k)).map(m => m.t);
+    const mancano = MODULI.filter(m => !m.s().ok && !['documenti', 'spese', 'lavorazioni', 'note'].includes(m.k) && !(m.k === 'avanzamento' && !S.voci.length)).map(m => m.t);
+    const eseguite = lavorazioniEseguiteOggi();
     const testo = [
       `RAPPORTINO – ${c.nome}${c.comune ? ' (' + c.comune + ')' : ''}`,
       fmt.maiuscola(fmt.dataLunga(S.giorno)),
@@ -988,10 +1007,11 @@
       `Meteo: ${gv('meteo') || '—'}`,
       `Personale (${t.length}):`, ...t.map(x => `- ${x.nome}: ${x.entrata || '?'}–${x.uscita || (x.inCorso ? 'in corso' : '?')}${x.ore != null ? ` (${fmt.ore(x.ore)} h)` : ''}`),
       `Mezzi: ${S.oreMezzi.length ? S.oreMezzi.map(o => `${nomeMezzo(o.mezzo_id)} ${fmt.ore(o.ore)} h`).join(', ') : '—'}`,
-      `Lavorazioni: ${gv('lavorazioni') || '—'}`,
-      `Materiali: ${gv('materiali') || '—'}`,
-      `Note: ${gv('note') || '—'}`,
-      `Foto: ${foto().length} · Documenti: ${altriDoc().length} · Spese: ${fmt.euro(spese().reduce((a, d) => a + importoSpesa(d), 0))}`,
+      `Lavorazioni eseguite: ${eseguite.length ? '' : '—'}`, ...eseguite.map(x => `- ${x}`),
+      `Materiali e attrezzature: ${gv('materiali') || '—'}`,
+      `Foto: ${foto().length} · DDT e documenti: ${altriDoc().length} · Spese: ${fmt.euro(spese().reduce((a, d) => a + importoSpesa(d), 0))}`,
+      `Lavorazioni extra: ${gv('lavorazioni') || '—'}`,
+      `Note e problemi: ${gv('note') || '—'}`,
       '',
       `Compilato da ${S.profilo.nome || S.profilo.email}`
     ].join('\n');
@@ -1002,12 +1022,13 @@
         <dt>Meteo</dt><dd>${esc(gv('meteo')) || '<span class="mancante">non indicato</span>'}</dd>
         <dt>Personale</dt><dd>${t.length ? t.map(x => `${esc(x.nome)} · ${esc(x.entrata || '?')}–${esc(x.uscita || (x.inCorso ? 'in corso' : '?'))}${x.ore != null ? ' · ' + fmt.ore(x.ore) + ' h' : ''}`).join('<br>') : '<span class="mancante">nessuna presenza</span>'}</dd>
         <dt>Mezzi</dt><dd>${S.oreMezzi.length ? S.oreMezzi.map(o => `${esc(nomeMezzo(o.mezzo_id))} · ${fmt.ore(o.ore)} h`).join('<br>') : '—'}</dd>
-        <dt>Lavorazioni</dt><dd>${esc(gv('lavorazioni')) || '<span class="mancante">non compilate</span>'}</dd>
-        <dt>Materiali</dt><dd>${esc(gv('materiali')) || '—'}</dd>
-        <dt>Note</dt><dd>${esc(gv('note')) || '—'}</dd>
-        <dt>Allegati</dt><dd>${foto().length} foto · ${altriDoc().length} documenti · ${spese().length} spese</dd>
+        <dt>Lavorazioni eseguite</dt><dd>${eseguite.length ? eseguite.map(esc).join('<br>') : (S.voci.length ? '<span class="mancante">nessuna registrazione</span>' : '—')}</dd>
+        <dt>Materiali e attrezzature</dt><dd>${esc(gv('materiali')) || '—'}</dd>
+        <dt>Allegati</dt><dd>${foto().length} foto · ${altriDoc().length} DDT e documenti · ${spese().length} spese</dd>
+        <dt>Lavorazioni extra</dt><dd>${esc(gv('lavorazioni')) || '—'}</dd>
+        <dt>Note e problemi</dt><dd>${esc(gv('note')) || '—'}</dd>
       </dl></div>
-      <p class="nota">Tutto è già nel gestionale: l'ufficio lo trova nel Giornale dei lavori. Se vuoi, avvisa l'ufficio con un messaggio.</p>
+      <p class="nota">Tutto è già nel gestionale: l'ufficio lo trova nel Rapportino dei lavori. Se vuoi, avvisa l'ufficio con un messaggio.</p>
       <button class="btn rosso grande" id="b-invia">Invia il riepilogo (WhatsApp, email…)</button>`);
     $('#b-invia', el).onclick = async () => {
       try {
@@ -1017,7 +1038,7 @@
     };
   }
 
-  // ---------- Quantità eseguite (avanzamento delle voci del preventivo) ----------
+  // ---------- Lavorazioni eseguite (avanzamento delle voci del preventivo) ----------
   // Qui si vedono e si registrano SOLO quantità: prezzi e importi restano in ufficio.
   const num = n => (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('it-IT');
   function contiVoce(v) {
@@ -1031,7 +1052,7 @@
     const ed = modificabile();
     const voci = S.voci;
     const tot = voci.length, finite = voci.filter(v => contiVoce(v).residui <= 0).length;
-    const el = pagina('Quantità eseguite', `${avvisoLettura()}
+    const el = pagina('Lavorazioni eseguite', `${avvisoLettura()}
       ${!voci.length ? `<p class="vuota">Per questo cantiere non ci sono ancora voci da eseguire.<br>L'ufficio le collega dal preventivo accettato, nel gestionale.</p>` : `
       <p class="nota" style="margin:0 0 12px">${finite} di ${tot} ${tot === 1 ? 'voce completata' : 'voci completate'}. Tocca <b>Registra</b> per segnare quanto avete fatto ${eOggi() ? 'oggi' : 'in questa giornata'}.</p>
       <div class="voci">${voci.map(v => { const k = contiVoce(v); return `<section class="pannello voce ${k.residui <= 0 ? 'finita' : ''}">
@@ -1262,8 +1283,8 @@
   const PAGINE = {
     coda: codaPagina,
     presenze, mezzi, meteo,
-    lavorazioni: testoGiornale('lavorazioni', 'Lavorazioni', 'Lavorazioni eseguite oggi', 'es. Posa barriera H2 bordo ponte, km 12+300 – 12+450'),
-    materiali: testoGiornale('materiali', 'Materiali', 'Materiali arrivati o usati', 'es. Arrivati 40 paletti C120, usati 25 sacchi di cemento'),
+    lavorazioni: testoGiornale('lavorazioni', 'Lavorazioni extra', 'Lavori fatti oggi in più, non previsti nel preventivo', 'es. Rimozione di 20 m di guardrail danneggiato non previsto'),
+    materiali: testoGiornale('materiali', 'Materiali e attrezzature', 'Materiali e attrezzature arrivati o usati', 'es. Arrivati 40 paletti C120, usati 25 sacchi di cemento, noleggiato un generatore'),
     note: testoGiornale('note', 'Note e problemi', 'Visite, imprevisti, guasti, richieste all\'ufficio', 'es. Visita del direttore lavori alle 10. Escavatore perde olio.'),
     foto: fotoPagina, documenti: documentiPagina, spese: spesePagina, riepilogo,
     avanzamento: avanzamentoPagina, squadra: squadraPagina, posizioni: posizioniPagina, caricadoc: caricaDocPagina
