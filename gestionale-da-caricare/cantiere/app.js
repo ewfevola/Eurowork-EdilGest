@@ -434,7 +434,8 @@
         <div class="azioni-home">
           <button class="btn rosso grande" data-vai="riepilogo">Riepilogo e invio all'ufficio</button>
           <button class="btn vuoto grande" id="b-aggiorna">${svg(ICONE.aggiorna, 20)} Aggiorna i dati</button>
-        </div>` : ''}
+        </div>
+        <p class="firma-nota">✍ Tutto quello che invii arriva in ufficio firmato con il tuo nome: <b>${esc(p.nome || p.email)}</b>. Non usare l'account di un altro.</p>` : ''}
       </main>`;
     aggiornaChip();
     $$('[data-vai]').forEach(b => b.onclick = () => { location.hash = b.dataset.vai; });

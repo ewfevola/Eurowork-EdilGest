@@ -216,3 +216,7 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .miniatura-box .miniatura { width: 100%; }
 .miniatura-x { position: absolute; top: 6px; right: 6px; width: 34px; height: 34px; border-radius: 17px; border: none; background: rgba(0,0,0,.65); color: #fff; font-size: 22px; line-height: 1; display: grid; place-items: center; padding: 0; }
 .btn-elimina { color: var(--rosso); border-color: var(--rosso); margin-left: 6px; }
+
+/* firma: chi invia */
+.firma-nota { margin: 18px 4px 8px; font-size: 13px; line-height: 1.4; color: var(--grigio); text-align: center; }
+.firma-nota b { color: var(--testo, inherit); }
