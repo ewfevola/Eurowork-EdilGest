@@ -12,6 +12,7 @@
   const app = () => $('#app');
 
   const FUSO = 'Europe/Rome';
+  const VERSIONE_APP = 'cantiere-v16';   // uguale a VERSIONE in sw.js: quando cambi l'app, aumentale tutte e due
   const fmt = {
     oggi: () => new Intl.DateTimeFormat('en-CA', { timeZone: FUSO }).format(new Date()),
     piuGiorni(d, n) { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); },
@@ -145,6 +146,9 @@
   // ---------- Avvio ----------
   async function avvio() {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+    controllaVersione();
+    // Quando si torna sull'app (era aperta in sottofondo) controlla di nuovo: i telefoni spesso non la riaprono da capo
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') controllaVersione(true); });
     window.addEventListener('online', () => { S.offline = false; aggiornaChip(); setTimeout(() => svuotaCoda(), 1500); });
     setInterval(() => { if (S.coda.length && navigator.onLine) svuotaCoda(); }, 45000);
     window.addEventListener('offline', aggiornaChip);
@@ -291,13 +295,21 @@
   // Voci del preventivo da eseguire in questo cantiere: SOLO descrizioni e quantità (nessun prezzo arriva al telefono).
   async function caricaAvanzamento() {
     const c = S.cantiereId;
-    const [voci, reg, mie] = await Promise.all([
+    // se nel cloud manca ancora l'aggiornamento (colonne o tabella nuove) si legge come prima
+    const nuovo = e => /42703|42P01|PGRST20|does not exist|Could not find|schema cache/i.test(`${e && e.codice} ${e && e.message}`);
+    const REG = 'id,voce_id,giorno,quantita,tipo,stato,origine,nota,annullata,chi,creato_il';
+    const [voci, reg, mie, mod] = await Promise.all([
       facoltativo('voci:' + c, () => db.lista('app_voci_cantiere', { sel: 'id,cantiere_id,ordine,codice,descrizione,um,quantita_prevista,quantita_eseguita,quantita_in_attesa', eq: { cantiere_id: c }, ordina: 'ordine' })),
-      facoltativo('reg:' + c, () => db.lista('app_registrazioni', { sel: 'id,voce_id,giorno,quantita,tipo,stato,origine,nota,annullata,chi,creato_il', eq: { cantiere_id: c }, ordina: 'creato_il.desc', limite: 300 })),
-      facoltativo('inv:' + c, () => db.lista('app_avanzamenti', { sel: 'id,voce_id,giorno,quantita,nota,creato_il', eq: { cantiere_id: c }, ordina: 'id.desc', limite: 300 }))
+      facoltativo('reg:' + c, () => db.lista('app_registrazioni', { sel: REG + ',app_id,motivo,chiusa,esito_modifica', eq: { cantiere_id: c }, ordina: 'creato_il.desc', limite: 300 })
+        .catch(e => nuovo(e) ? db.lista('app_registrazioni', { sel: REG, eq: { cantiere_id: c }, ordina: 'creato_il.desc', limite: 300 }) : Promise.reject(e))),
+      facoltativo('inv:' + c, () => db.lista('app_avanzamenti', { sel: 'id,voce_id,giorno,quantita,nota,creato_il,registrato_da', eq: { cantiere_id: c }, ordina: 'id.desc', limite: 300 })),
+      facoltativo('mod:' + c, () => db.lista('app_avanzamenti_modifiche', { sel: 'id,avanzamento_id,app_id,azione,quantita,creato_il', eq: { chiesto_da: io() }, ordina: 'id.desc', limite: 300 })
+        .catch(e => { if (nuovo(e)) { S.modificheMancanti = true; return []; } throw e; }))
     ]);
     const arrivate = new Set(reg.map(r => r.id));
     S.voci = voci; S.registrazioni = reg; S.inviate = mie.filter(r => !arrivate.has(r.id));
+    S.mieApp = new Set(mie.filter(r => r.registrato_da === io()).map(r => r.id));   // le registrazioni fatte da me (numero dell'app)
+    S.modifiche = mod;
   }
   // Dotazioni (DPI, abbigliamento, attrezzi): cosa ha ognuno (SOLO nomi, quantità e stato), le mie segnalazioni, le verifiche di oggi
   async function caricaDotazioni() {
@@ -543,10 +555,35 @@
   }
   async function cambiaGiorno(g) { S.giorno = g; memo.scrivi('giorno-auto', g === oggi()); await ricarica(false); }
 
+  // L'app controlla da sola se sul server c'è una versione più nuova: se sì la scarica e si riapre (una volta sola).
+  // Così anche i telefoni con l'app "installata" (che a volte tengono la copia vecchia) si aggiornano.
+  let ultimoControllo = 0;
+  async function controllaVersione(alRitorno) {
+    try {
+      if (!navigator.onLine) return;
+      if (alRitorno) { if (Date.now() - ultimoControllo < 60000) return; ultimoControllo = Date.now(); }   // al massimo una volta al minuto
+      const t = await (await fetch('./sw.js?c=' + Date.now(), { cache: 'no-store' })).text();
+      const v = (/VERSIONE\s*=\s*'([^']+)'/.exec(t) || [])[1];
+      if (!v || v === VERSIONE_APP) { sessionStorage.removeItem('aggiornata-a'); return; }
+      if (sessionStorage.getItem('aggiornata-a') === v) return;       // già provato in questa apertura: niente giri
+      const r = await navigator.serviceWorker.getRegistration(); if (r) await r.update();
+      // Se si sta compilando qualcosa non si ricarica di colpo: compare una striscia da toccare
+      const occupato = alRitorno && (location.hash || document.querySelector('.foglio'));
+      if (occupato) {
+        if (document.getElementById('nuova-versione')) return;
+        const b = document.createElement('button'); b.id = 'nuova-versione'; b.className = 'nuova-versione';
+        b.textContent = 'È uscita una nuova versione dell\'app: tocca qui per aggiornarla';
+        b.onclick = () => { sessionStorage.setItem('aggiornata-a', v); location.reload(); };
+        document.body.appendChild(b); return;
+      }
+      sessionStorage.setItem('aggiornata-a', v);
+      location.reload();
+    } catch {}
+  }
   function profilo() {
     const p = S.profilo;
     const f = foglio(`<h2>${esc(p.nome || 'Profilo')}</h2>
-      <p class="nota">${esc(p.email)}<br>Ruolo: ${p.ruolo === 'admin' ? 'ufficio (amministratore)' : 'capocantiere'}</p>
+      <p class="nota">${esc(p.email)}<br>Ruolo: ${p.ruolo === 'admin' ? 'ufficio (amministratore)' : 'capocantiere'}<br>Versione dell'app: <b>${esc(VERSIONE_APP.replace('cantiere-', ''))}</b></p>
       <button class="btn vuoto grande" id="p-ricarica">Aggiorna l'app</button>
       <button class="btn rosso grande" id="p-esci">Esci</button>`);
     $('#p-ricarica', f.el).onclick = async () => {
@@ -819,6 +856,7 @@
   const eRete = e => e && (e.codice === 'rete' || e.name === 'TypeError' || /failed to fetch|network|load failed/i.test(e.message || ''));
   const DESCR_CODA = v => v.tipo === 'doc' ? (v.categoria === 'Foto' ? 'Foto' : v.categoria === CAT_SPESE ? v.titolo : `${v.categoria}: ${v.titolo}`)
     : v.tipo === 'verifica' ? `Verifica dotazioni: ${v.chi || ''}` : v.tipo === 'segnalazione' ? `Segnalazione dotazioni: ${v.chi || ''}`
+    : v.tipo === 'modavz' ? `${v.dati.azione === 'elimina' ? 'Eliminazione' : 'Modifica: ' + v.dati.quantita} (${v.voce || 'lavorazione'})`
     : v.tipo === 'ore' ? `Ore mezzo: ${fmt.ore(v.dati.ore)} h` : v.tipo === 'quantita' ? `Quantità: ${v.dati.quantita} (${v.voce || 'voce'})` : v.tipo === 'giornale' ? `Giornale: ${Object.keys(v.dati).join(', ')}` : v.tipo;
   async function aggiornaCoda() {
     S.coda = (await CODA.tutte()).filter(v => !v.utente || v.utente === io());
@@ -829,6 +867,7 @@
     if (v.tipo === 'doc') return caricaDocumentoSu(v.blob, v.nome, { categoria: v.categoria, titolo: v.titolo, cantiereId: v.cantiereId, giorno: v.giorno });
     if (v.tipo === 'ore') return db.inserisci('ore_mezzi', v.dati);
     if (v.tipo === 'quantita') return db.inserisci('app_avanzamenti', v.dati);
+    if (v.tipo === 'modavz') return db.inserisci('app_avanzamenti_modifiche', v.dati);
     if (v.tipo === 'giornale') return salvaGiornaleSu(v.dati, v.cantiereId, v.giorno);
     if (v.tipo === 'verifica') return db.inserisci('app_dotazioni_verifiche', v.dati);
     if (v.tipo === 'segnalazione') {
@@ -1097,31 +1136,110 @@
       <h2 style="font-size:16px;margin-top:18px">Ultime registrazioni</h2>${elencoRegistrazioni(null, 15)}`);
     $$('[data-registra]', el).forEach(b => b.onclick = () => registraVoce(S.voci.find(v => v.id === Number(b.dataset.registra))));
     $$('[data-storia]', el).forEach(b => b.onclick = () => storiaVoce(S.voci.find(v => v.id === Number(b.dataset.storia))));
+    collegaRegistrazioni(el);
   }
   function elencoRegistrazioni(voceId, max) {
     const nomeVoce = id => { const v = S.voci.find(x => x.id === id); return v ? v.descrizione : 'Voce'; };
     const umVoce = id => { const v = S.voci.find(x => x.id === id); return v ? v.um || '' : ''; };
     const righe = [
       ...S.coda.filter(x => x.tipo === 'quantita' && x.cantiereId === S.cantiereId).map(x => ({ ...x.dati, id: 'c' + x.id, creato_il: new Date(x.creato).toISOString(), stato: 'telefono', chi: (S.profilo && S.profilo.nome) || 'Tu' })),
-      ...S.inviate.map(r => ({ ...r, stato: 'invio', chi: (S.profilo && S.profilo.nome) || 'Tu' })),
+      ...S.inviate.map(r => ({ ...r, stato: 'invio', app_id: r.id, chi: r.registrato_da && r.registrato_da !== io() ? 'Altro capocantiere' : (S.profilo && S.profilo.nome) || 'Tu' })),
       ...S.registrazioni
     ].filter(r => voceId == null || r.voce_id === voceId)
-     .sort((a, b) => String(b.giorno).localeCompare(String(a.giorno)) || String(b.creato_il).localeCompare(String(a.creato_il)))
+     .sort((a, b) => String(b.giorno).localeCompare(String(a.giorno)) || (new Date(b.creato_il).getTime() || 0) - (new Date(a.creato_il).getTime() || 0))
      .slice(0, max || 1e9);
     if (!righe.length) return '<p class="vuota">Nessuna registrazione.</p>';
-    const etich = r => r.annullata ? ['Annullata dall\'ufficio', 'annullata'] : r.stato === 'telefono' ? ['Sul telefono: parte appena c\'è campo', 'attesa'] : r.stato === 'invio' ? ['In invio all\'ufficio', 'attesa']
+    const etich = r => r.annullata ? [/^Eliminata dal cantiere/.test(r.motivo || '') ? 'Eliminata' : /^Modificata dal cantiere/.test(r.motivo || '') ? 'Modificata (vedi la riga nuova)' : 'Annullata dall\'ufficio', 'annullata']
+      : r.esito_modifica ? [r.esito_modifica.replace(/^Non fatta/, 'Modifica non fatta'), 'annullata']
+      : inModifica(r) ? [inModifica(r), 'attesa'] : r.stato === 'telefono' ? ['Sul telefono: parte appena c\'è campo', 'attesa'] : r.stato === 'invio' ? ['In invio all\'ufficio', 'attesa']
       : r.stato === 'da_approvare' ? ['Oltre il previsto: in attesa dell\'ufficio', 'attesa'] : r.stato === 'rifiutata' ? ['Non accettata dall\'ufficio', 'annullata']
       : r.tipo === 'rettifica' ? ['Correzione dell\'ufficio', ''] : ['Confermata', 'ok'];
-    return `<ul class="lista registrazioni">${righe.map(r => { const [t, c] = etich(r); return `<li class="${r.annullata || r.stato === 'rifiutata' ? 'barrata' : ''}">
+    const tocca = righe.some(modificabileReg);
+    return `${tocca ? '<p class="nota" style="margin:0 0 8px">Tocca una tua registrazione per <b>modificarla</b> o <b>eliminarla</b>.</p>' : ''}<ul class="lista registrazioni">${righe.map(r => { const [t, c] = etich(r); const m = modificabileReg(r); return `<li class="${r.annullata || r.stato === 'rifiutata' ? 'barrata' : ''}${m ? ' toccabile' : ''}"${m ? ` data-reg="${esc(String(r.id))}" role="button" tabindex="0"` : ''}>
       <div class="chi"><b>${voceId == null ? esc(nomeVoce(r.voce_id)) + ' · ' : ''}${Number(r.quantita) > 0 && r.tipo === 'rettifica' ? '+' : ''}${num(r.quantita)} ${esc(umVoce(r.voce_id))}</b>
         <span class="stato">${esc(fmt.data(r.giorno))} · ${esc(r.chi || '')}${r.nota ? ' · ' + esc(r.nota) : ''}</span></div>
-      <span class="etichetta-stato ${c}">${esc(t)}</span></li>`; }).join('')}</ul>`;
+      <span class="etichetta-stato ${c}">${esc(t)}</span>${m ? '<span class="freccia-reg" aria-hidden="true">›</span>' : ''}</li>`; }).join('')}</ul>`;
+  }
+  // ---------- Modifica / elimina una registrazione (solo le proprie) ----------
+  // Sul telefono (non ancora partita): si cambia o si toglie dalla coda.
+  // Già inviata: parte una richiesta; il gestionale annulla la riga vecchia (resta nello storico) e, se è una modifica, registra quella nuova.
+  const trovaReg = id => {
+    if (String(id).startsWith('c')) { const x = S.coda.find(v => 'c' + v.id === String(id)); return x && { ...x.dati, id: 'c' + x.id, stato: 'telefono', coda: x }; }
+    const n = Number(id);
+    return S.registrazioni.find(r => r.id === n) || (S.inviate.find(r => r.id === n) && { ...S.inviate.find(r => r.id === n), stato: 'invio', app_id: n });
+  };
+  function inModifica(r) {
+    if (r.stato === 'telefono' || r.annullata) return '';
+    if (S.coda.some(x => x.tipo === 'modavz' && x.dati.avanzamento_id === r.id)) return 'Modifica sul telefono: parte appena c\'è campo';
+    const m = (S.modifiche || []).find(x => x.avanzamento_id === r.id);
+    return m ? (m.azione === 'elimina' ? 'Eliminazione inviata: l\'ufficio la riceve in 1-2 minuti' : 'Modifica inviata: l\'ufficio la riceve in 1-2 minuti') : '';
+  }
+  function modificabileReg(r) {
+    if (r.stato === 'telefono') return true;
+    if (S.modificheMancanti || r.annullata || r.stato === 'rifiutata' || r.chiusa || r.tipo === 'rettifica' || inModifica(r)) return false;
+    const app = r.app_id != null ? Number(r.app_id) : (r.origine === 'app' && r.id >= 1e9 ? r.id : null);
+    return app != null && S.mieApp && S.mieApp.has(app);
+  }
+  function apriModificaReg(id) {
+    const r = trovaReg(id); if (!r || !modificabileReg(r)) return;
+    const v = S.voci.find(x => x.id === r.voce_id) || {}, um = esc(v.um || '');
+    const f = foglio(`<h2>${esc(v.descrizione || 'Lavorazione')}</h2>
+      <p class="nota">Registrata per il <b>${esc(fmt.dataLunga(r.giorno))}</b>: ${num(r.quantita)} ${um}${r.stato === 'telefono' ? ' · ancora sul telefono' : ''}</p>
+      <div class="campo"><label for="m-q">Quantità giusta${um ? ' (' + um + ')' : ''}</label>
+        <div class="stepper"><button type="button" class="btn vuoto" data-d="-1" aria-label="Meno">−</button>
+          <input id="m-q" inputmode="decimal" aria-label="Quantità"><button type="button" class="btn vuoto" data-d="1" aria-label="Più">+</button></div></div>
+      <div class="campo"><label for="m-n">Nota (facoltativa)</label><input id="m-n"></div>
+      <button class="btn rosso grande" id="m-ok">Salva la modifica</button>
+      <button class="btn vuoto grande" id="m-el" style="color:var(--rosso)">Elimina questa registrazione</button>
+      <button class="btn vuoto grande" id="m-no">Annulla</button>
+      ${r.stato === 'telefono' ? '' : '<p class="nota">L\'ufficio vede la modifica con la tua firma: la registrazione vecchia resta nello storico, barrata.</p>'}`);
+    const q = $('#m-q', f.el); q.value = String(Number(r.quantita)).replace('.', ','); $('#m-n', f.el).value = r.nota || '';
+    $$('[data-d]', f.el).forEach(b => b.onclick = () => { const n = leggiNumero(q.value) || 0; q.value = String(Math.max(0, n + Number(b.dataset.d))).replace('.', ','); });
+    $('#m-no', f.el).onclick = f.chiudi;
+    const fatto = async msg => { f.chiudi(); await aggiornaCoda(); try { await caricaAvanzamento(); } catch {} avanzamentoPagina(); avviso(msg); };
+    const invia = async dati => {
+      const v0 = { tipo: 'modavz', voce: v.descrizione, dati: { avanzamento_id: r.id, app_id: Number(r.app_id != null ? r.app_id : r.id), ...dati }, cantiereId: S.cantiereId, giorno: r.giorno };
+      return oraOInCoda(v0);
+    };
+    $('#m-ok', f.el).onclick = async () => {
+      const n = leggiNumero(q.value), nota = $('#m-n', f.el).value.trim();
+      if (!(n > 0)) return avviso('Scrivi una quantità maggiore di zero. Per toglierla del tutto usa "Elimina".', { errore: true });
+      if (n === Number(r.quantita) && nota === (r.nota || '')) return f.chiudi();
+      const b = $('#m-ok', f.el); b.disabled = true; b.textContent = 'Invio…';
+      try {
+        if (r.coda) { r.coda.dati = { ...r.coda.dati, quantita: n, nota }; await CODA.aggiorna(r.coda); return fatto('Registrazione cambiata (è ancora sul telefono)'); }
+        const x = await invia({ azione: 'modifica', quantita: n, nota });
+        fatto(x && x.inCoda ? 'Modifica salvata sul telefono: parte appena c\'è campo' : 'Modifica inviata all\'ufficio');
+      } catch (err) { b.disabled = false; b.textContent = 'Salva la modifica'; errore(err); }
+    };
+    $('#m-el', f.el).onclick = async () => {
+      f.chiudi();
+      if (!await conferma(`Eliminare la registrazione di ${num(r.quantita)} ${v.um || ''} (${v.descrizione || 'lavorazione'})?`, 'Elimina')) return;
+      try {
+        if (r.coda) { await CODA.togli(r.coda.id); return fatto('Registrazione eliminata dal telefono'); }
+        const x = await invia({ azione: 'elimina' });
+        fatto(x && x.inCoda ? 'Eliminazione salvata sul telefono: parte appena c\'è campo' : 'Eliminazione inviata all\'ufficio');
+      } catch (err) { errore(err); }
+    };
+  }
+  // tocco o pressione lunga su una riga della lista (anche nelle finestre)
+  function collegaRegistrazioni(dove, prima) {
+    $$('[data-reg]', dove).forEach(li => {
+      let timer = null, lungo = false;
+      const apri = () => { if (prima) prima(); apriModificaReg(li.dataset.reg); };
+      li.onclick = () => { if (lungo) { lungo = false; return; } apri(); };
+      li.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); apri(); } };
+      li.oncontextmenu = e => e.preventDefault();
+      li.addEventListener('touchstart', () => { lungo = false; timer = setTimeout(() => { lungo = true; if (navigator.vibrate) navigator.vibrate(15); apri(); }, 550); }, { passive: true });
+      ['touchend', 'touchmove', 'touchcancel'].forEach(ev => li.addEventListener(ev, () => clearTimeout(timer), { passive: true }));
+    });
   }
   function storiaVoce(v) {
     if (!v) return;
     const k = contiVoce(v);
-    foglio(`<h2>${esc(v.descrizione)}</h2><p class="nota">Previsti ${num(k.prev)} · eseguiti ${num(k.fatti)} · residui ${num(k.residui)} ${esc(v.um || '')}</p>
-      <p class="nota">Se c'è un errore avvisa l'ufficio: solo l'ufficio può correggere o annullare una registrazione.</p>${elencoRegistrazioni(v.id)}`);
+    const f = foglio(`<h2>${esc(v.descrizione)}</h2><p class="nota">Previsti ${num(k.prev)} · eseguiti ${num(k.fatti)} · residui ${num(k.residui)} ${esc(v.um || '')}</p>
+      ${elencoRegistrazioni(v.id)}<p class="nota">Le registrazioni di altri o dell'ufficio, e quelle di un mese già chiuso con il SAL, le corregge solo l'ufficio.</p>`);
+    collegaRegistrazioni(f.el, f.chiudi);
   }
   function registraVoce(v) {
     if (!v) return;
