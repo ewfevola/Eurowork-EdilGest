@@ -12,7 +12,7 @@
   const app = () => $('#app');
 
   const FUSO = 'Europe/Rome';
-  const VERSIONE_APP = 'cantiere-v16';   // uguale a VERSIONE in sw.js: quando cambi l'app, aumentale tutte e due
+  const VERSIONE_APP = 'cantiere-v17';   // uguale a VERSIONE in sw.js: quando cambi l'app, aumentale tutte e due
   const fmt = {
     oggi: () => new Intl.DateTimeFormat('en-CA', { timeZone: FUSO }).format(new Date()),
     piuGiorni(d, n) { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); },
@@ -94,6 +94,7 @@
     materiali: '<path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M3 7l9 5 9-5"/><path d="M12 12v10"/>',
     foto: '<path d="M3 8a2 2 0 0 1 2-2h2.5l1.5-2h6l1.5 2H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="4"/>',
     documenti: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/>',
+    pasti: '<path d="M7 2v20"/><path d="M4 2v6a3 3 0 0 0 6 0V2"/><path d="M17 22V2c-2.6 1.4-4 4.2-4 8.5h4"/>',
     spese: '<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h3"/>',
     squadra: '<circle cx="8" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M2.5 20a5.5 5.5 0 0 1 11 0"/><path d="M14 20a4 4 0 0 1 7.5-2"/>',
     posizioni: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
@@ -110,6 +111,7 @@
   const METEO = [['Sereno', '☀️'], ['Nuvoloso', '☁️'], ['Pioggia', '🌧️'], ['Vento forte', '💨'], ['Nebbia', '🌫️'], ['Neve', '❄️']];
   const CATEGORIE_DOC = ['DDT', 'Verbale', 'POS e sicurezza', 'Disegni', 'Certificati', 'Contratto', 'Corrispondenza', 'Altro'];
   const CAT_SPESE = 'Spese';
+  const CAT_PASTI = 'Pasti';   // categoria dello scontrino di un pranzo o di una cena
 
   // ---------- Stato dell'app ----------
   const S = {
@@ -290,6 +292,8 @@
       conCopia('docs:' + k, () => db.lista('documenti', { eq: { cantiere_id: c, giorno: g }, ordina: 'creato_il' }))
     ]);
     S.giornale = gior[0] || null; S.timb = timb; S.oreMezzi = ore; S.docs = docs;
+    // pranzi e cene segnati da me in questo cantiere e giorno (se nel cloud manca la tabella: nessuno)
+    S.pasti = await facoltativo('pasti:' + k, () => db.lista('app_pasti', { sel: 'id,giorno,tipo,importo,pagata_da,note,foto_documento_id,creato_il', eq: { cantiere_id: c, giorno: g, creato_da: io() }, ordina: 'id' })).catch(() => []);
     await caricaAvanzamento();
   }
   // Voci del preventivo da eseguire in questo cantiere: SOLO descrizioni e quantità (nessun prezzo arriva al telefono).
@@ -360,7 +364,7 @@
   const persone = () => new Set(timbQui().map(t => t.lavoratore_id)).size;
   const foto = () => S.docs.filter(d => d.categoria === 'Foto');
   const spese = () => S.docs.filter(d => d.categoria === CAT_SPESE);
-  const altriDoc = () => S.docs.filter(d => d.categoria !== 'Foto' && d.categoria !== CAT_SPESE);
+  const altriDoc = () => S.docs.filter(d => d.categoria !== 'Foto' && d.categoria !== CAT_SPESE && d.categoria !== CAT_PASTI);
   const PAGATORI = ['Raffaele', 'Paolo', 'Ferdinando'];
   const importoSpesa = d => { const m = /€\s*([\d.,]+)/.exec(d.titolo || ''); return m ? leggiNumero(m[1]) || 0 : 0; };
   const gv = campo => (S.giornale && S.giornale[campo]) || '';
@@ -390,6 +394,7 @@
     { k: 'foto', t: 'Foto', s: () => foto().length ? { ok: true, x: `${foto().length} foto` } : { x: 'Del cantiere' } },
     { k: 'documenti', t: 'DDT e documenti', s: () => altriDoc().length ? { ok: true, x: `${altriDoc().length} file` } : { x: 'Bolle, verbali' } },
     { k: 'spese', t: 'Spese', s: () => spese().length ? { ok: true, x: fmt.euro(spese().reduce((a, d) => a + importoSpesa(d), 0)) } : { x: 'Scontrini' } },
+    { k: 'pasti', t: 'Pranzi e cene', extra: true, s: () => { const l = pastiOggi(); return l.length ? { ok: true, x: `${l.length} · ${fmt.euro(l.reduce((a, x) => a + Number(x.importo || 0), 0))}` } : { x: 'Importo e scontrino' }; } },
     { k: 'lavorazioni', t: 'Lavorazioni extra', s: () => gv('lavorazioni') ? { ok: true, x: 'Compilate' } : { x: 'Fuori preventivo' } },
     { k: 'note', t: 'Note e problemi', s: () => gv('note') ? { ok: true, x: 'Scritte' } : { x: 'Visite, guasti' } }
   ];
@@ -426,7 +431,7 @@
     const iniziali = (p.nome || p.email || '?').split(/[\s@.]+/).filter(Boolean).slice(0, 2).map(x => x[0].toUpperCase()).join('');
     const ora = new Date().toLocaleString('it-IT', { hour: 'numeric', hour12: false, timeZone: FUSO });
     const saluto = Number(ora) < 13 ? 'Buongiorno' : Number(ora) < 18 ? 'Buon pomeriggio' : 'Buonasera';
-    const fatti = MODULI.filter(m => m.s().ok).length;
+    const fatti = MODULI.filter(m => !m.extra && m.s().ok).length, quanti = MODULI.filter(m => !m.extra).length;   // i pasti non contano: non sempre ci sono
     const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
     const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
     const mostraInstalla = !standalone && !memo.leggi('installa-chiuso') && (S.installa || ios);
@@ -456,7 +461,7 @@
         ${S.giorno !== oggi() ? `<div class="banner">Stai compilando la giornata di ${esc(fmt.dataLunga(S.giorno))}.<button id="b-torna-oggi">Torna a oggi</button></div>` : ''}
         ${mostraInstalla ? `<div class="banner"><span>${S.installa ? 'Installa l\'app sul telefono per aprirla con un tocco.' : 'Per installarla: tocca <b>Condividi</b> e poi <b>Aggiungi alla schermata Home</b>.'}</span>
           ${S.installa ? '<button id="b-installa">Installa</button>' : ''}<button id="b-chiudi-installa" aria-label="Chiudi">✕</button></div>` : ''}
-        ${c ? `<div class="titoletto"><h2>Rapportino del giorno</h2><span class="nota">${fatti} di ${MODULI.length} compilati</span></div>
+        ${c ? `<div class="titoletto"><h2>Rapportino del giorno</h2><span class="nota">${fatti} di ${quanti} compilati</span></div>
         <div class="griglia">${MODULI.map(m => { const s = m.s(); return `<button class="tassello ${s.ok ? 'fatto' : ''}" data-vai="${m.k}">
           ${svg(ICONE[m.k])}<b>${esc(m.t)}</b><small>${esc(s.x)}</small></button>`; }).join('')}</div>
         <div class="titoletto"><h2>Squadra e mezzi</h2></div>
@@ -856,6 +861,7 @@
   const eRete = e => e && (e.codice === 'rete' || e.name === 'TypeError' || /failed to fetch|network|load failed/i.test(e.message || ''));
   const DESCR_CODA = v => v.tipo === 'doc' ? (v.categoria === 'Foto' ? 'Foto' : v.categoria === CAT_SPESE ? v.titolo : `${v.categoria}: ${v.titolo}`)
     : v.tipo === 'verifica' ? `Verifica dotazioni: ${v.chi || ''}` : v.tipo === 'segnalazione' ? `Segnalazione dotazioni: ${v.chi || ''}`
+    : v.tipo === 'pasto' ? `${v.dati.tipo === 'cena' ? 'Cena' : 'Pranzo'} € ${String(v.dati.importo).replace('.', ',')}`
     : v.tipo === 'modavz' ? `${v.dati.azione === 'elimina' ? 'Eliminazione' : 'Modifica: ' + v.dati.quantita} (${v.voce || 'lavorazione'})`
     : v.tipo === 'ore' ? `Ore mezzo: ${fmt.ore(v.dati.ore)} h` : v.tipo === 'quantita' ? `Quantità: ${v.dati.quantita} (${v.voce || 'voce'})` : v.tipo === 'giornale' ? `Giornale: ${Object.keys(v.dati).join(', ')}` : v.tipo;
   async function aggiornaCoda() {
@@ -868,6 +874,16 @@
     if (v.tipo === 'ore') return db.inserisci('ore_mezzi', v.dati);
     if (v.tipo === 'quantita') return db.inserisci('app_avanzamenti', v.dati);
     if (v.tipo === 'modavz') return db.inserisci('app_avanzamenti_modifiche', v.dati);
+    if (v.tipo === 'pasto') {
+      // prima lo scontrino (una volta sola: se poi manca la rete il numero resta salvato), poi il pasto
+      if (v.blob && !v.dati.foto_documento_id) {
+        const d = await caricaDocumentoSu(v.blob, v.nome, { categoria: CAT_PASTI, titolo: v.titolo || 'Scontrino pasto', cantiereId: v.cantiereId, giorno: v.giorno });
+        v.dati.foto_documento_id = (Array.isArray(d) ? d[0] : d || {}).id || null;
+        if (v.id) await CODA.aggiorna(v).catch(() => {});
+      }
+      try { return await db.inserisci('app_pasti', v.dati); }
+      catch (e) { if (/PGRST20|42P01|Could not find|does not exist|schema cache/i.test(`${e.codice} ${e.message}`)) throw new Error('I pasti non sono ancora attivi: l\'ufficio deve aggiornare il collegamento dell\'app (script Supabase).'); throw e; }
+    }
     if (v.tipo === 'giornale') return salvaGiornaleSu(v.dati, v.cantiereId, v.giorno);
     if (v.tipo === 'verifica') return db.inserisci('app_dotazioni_verifiche', v.dati);
     if (v.tipo === 'segnalazione') {
@@ -1050,6 +1066,59 @@
     };
   }
 
+  // ---------- Pranzi e cene: importo, chi ha pagato, scontrino → gestionale (Soldi → Pasti) ----------
+  const pastiOggi = () => [...(S.pasti || []), ...codaDi('pasto').map(v => ({ ...v.dati, coda: true }))];
+  function pastiPagina() {
+    const ed = modificabile(), lista = pastiOggi();
+    const tot = lista.reduce((a, x) => a + Number(x.importo || 0), 0);
+    const ora = Number(new Date().toLocaleString('it-IT', { hour: 'numeric', hour12: false, timeZone: FUSO }));
+    const el = pagina('Pranzi e cene', `${avvisoLettura()}
+      ${ed ? `<form class="pannello" id="pa-form"><h2>Nuovo pasto</h2>
+        <div class="campo" role="group" aria-labelledby="pa-t"><span class="campo-titolo" id="pa-t">Pranzo o cena?</span>
+          <div class="scelte pagatori">${[['pranzo', '🍝 Pranzo'], ['cena', '🌙 Cena']].map(([k, t]) => `<button type="button" class="scelta" data-tipo="${k}" aria-pressed="false">${t}</button>`).join('')}</div></div>
+        <div class="campo"><label for="pa-imp">Importo in euro</label><input id="pa-imp" inputmode="decimal" placeholder="es. 64,50" required></div>
+        <div class="campo" role="group" aria-labelledby="pa-chi-t"><span class="campo-titolo" id="pa-chi-t">Chi ha pagato? <small>(facoltativo)</small></span>
+          <div class="scelte pagatori">${PAGATORI.map(n => `<button type="button" class="scelta" data-pagatore="${esc(n)}" aria-pressed="false">${esc(n)}</button>`).join('')}</div></div>
+        <div class="campo"><label for="pa-foto">Foto dello scontrino</label><input id="pa-foto" type="file" accept="image/*,application/pdf"></div>
+        <div class="campo"><label for="pa-note">Note <small>(facoltative)</small></label><input id="pa-note" maxlength="300" placeholder="es. 6 persone, trattoria vicino al cantiere"></div>
+        <button class="btn rosso grande" type="submit">Registra il pasto</button></form>` : ''}
+      <h2 style="font-size:16px">Pasti della giornata${lista.length ? ' · ' + fmt.euro(tot) : ''}</h2>
+      ${lista.length ? `<ul class="lista">${lista.map(x => { const d = x.foto_documento_id && S.docs.find(z => z.id === x.foto_documento_id); return `<li><div class="chi">
+          <b>${x.tipo === 'cena' ? '🌙 Cena' : '🍝 Pranzo'} · ${fmt.euro(Number(x.importo))}</b>
+          <span class="stato">${[x.pagata_da ? 'pagato da ' + esc(x.pagata_da) : '', esc(x.note || '')].filter(Boolean).join(' · ') || '&nbsp;'}</span>
+          ${x.coda ? '<span class="stato">⏳ in attesa di rete</span>' : !x.foto_documento_id ? '<span class="stato fuori">senza scontrino</span>' : ''}</div>
+          ${d ? `<button class="btn vuoto piccolo" data-apri="${esc(d.percorso)}">Scontrino</button>` : ''}</li>`; }).join('')}</ul>` : '<p class="vuota">Nessun pasto registrato in questa giornata.</p>'}
+      <p class="nota">Arrivano in ufficio (Soldi → Pasti) con la tua firma. Per correggere un pasto già inviato avvisa l'ufficio.</p>`);
+    $$('[data-apri]', el).forEach(b => b.onclick = () => apriFile(b.dataset.apri));
+    const f = $('#pa-form', el); if (!f) return;
+    let tipo = ora >= 17 || ora < 5 ? 'cena' : 'pranzo', pagatore = '';
+    const segna = () => {
+      $$('[data-tipo]', f).forEach(x => { const on = x.dataset.tipo === tipo; x.classList.toggle('attiva', on); x.setAttribute('aria-pressed', on); });
+      $$('[data-pagatore]', f).forEach(x => { const on = x.dataset.pagatore === pagatore; x.classList.toggle('attiva', on); x.setAttribute('aria-pressed', on); });
+    };
+    $$('[data-tipo]', f).forEach(b => b.onclick = () => { tipo = b.dataset.tipo; segna(); });
+    $$('[data-pagatore]', f).forEach(b => b.onclick = () => { pagatore = pagatore === b.dataset.pagatore ? '' : b.dataset.pagatore; segna(); });
+    segna();
+    f.onsubmit = async e => {
+      e.preventDefault();
+      const imp = leggiNumero($('#pa-imp', f).value), file0 = $('#pa-foto', f).files[0], note = $('#pa-note', f).value.trim();
+      if (!(imp > 0)) return avviso('Scrivi l\'importo, es. 64,50.', { errore: true });
+      if (!file0 && !await conferma('Registrare il pasto senza la foto dello scontrino?', 'Sì, senza scontrino')) return;
+      const b = $('button[type=submit]', f); b.disabled = true; b.textContent = 'Invio…';
+      try {
+        let blob = null;
+        if (file0) { if (/^image\//.test(file0.type)) { const fc = await comprimi(file0); blob = new File([fc], fc.name || file0.name || 'scontrino.jpg', { type: fc.type || file0.type || 'image/jpeg' }); } else blob = file0; }
+        const importo = Math.round(imp * 100) / 100;
+        const r = await oraOInCoda({ tipo: 'pasto', cantiereId: S.cantiereId, giorno: S.giorno, blob, nome: file0 ? file0.name : '',
+          titolo: `Scontrino ${tipo} € ${importo.toLocaleString('it-IT', { minimumFractionDigits: 2 })}${pagatore ? ' · pagato da ' + pagatore : ''}`,
+          dati: { cantiere_id: S.cantiereId, giorno: S.giorno, tipo, importo, pagata_da: pagatore, note } });
+        avviso(r && r.inCoda ? 'Pasto salvato sul telefono: parte appena c\'è campo' : `${tipo === 'cena' ? 'Cena' : 'Pranzo'} registrato`);
+        if (!(r && r.inCoda)) await caricaGiornata().catch(() => {});
+        pastiPagina();
+      } catch (err) { b.disabled = false; b.textContent = 'Registra il pasto'; errore(err); }
+    };
+  }
+
   // Lavorazioni eseguite nella giornata: quantità per voce (mai prezzi)
   function lavorazioniEseguiteOggi() {
     const tot = new Map();
@@ -1064,7 +1133,7 @@
   function riepilogo() {
     const c = cantiere(), t = turni();
     const nomeMezzo = id => { const m = S.mezzi.find(x => x.id === id); return m ? m.nome : 'Mezzo #' + id; };
-    const mancano = MODULI.filter(m => !m.s().ok && !['documenti', 'spese', 'lavorazioni', 'note'].includes(m.k) && !(m.k === 'avanzamento' && !S.voci.length)).map(m => m.t);
+    const mancano = MODULI.filter(m => !m.s().ok && !m.extra && !['documenti', 'spese', 'lavorazioni', 'note'].includes(m.k) && !(m.k === 'avanzamento' && !S.voci.length)).map(m => m.t);
     const eseguite = lavorazioniEseguiteOggi();
     const testo = [
       `RAPPORTINO – ${c.nome}${c.comune ? ' (' + c.comune + ')' : ''}`,
@@ -1307,17 +1376,34 @@
     const persone = personeDotazioni(), presentiOggi = new Set(S.timb.filter(t => t.cantiere_id === S.cantiereId).map(t => t.lavoratore_id));
     const nome = l => `${l.cognome} ${l.nome}`;
     S.mieSegnalazioni.filter(x => x.stato !== 'da_verificare').forEach(x => memo.scrivi('esito-visto:' + x.id, true));
+    // chi ha dotazioni ma non è in questo cantiere: in fondo, in un elenco a parte (così ogni kit assegnato si trova)
+    const qui = new Set(persone.map(l => l.id));
+    const altri = S.lavoratori.filter(l => !qui.has(l.id) && S.dotazioni.some(x => x.lavoratore_id === l.id)).sort((a, b) => nome(a).localeCompare(nome(b)));
+    const STATO_DOT = { attivo: '', smarrito: 'smarrito', rubato: 'rubato', rotto: 'rotto', usurato: 'usurato', mancante: 'mancante', restituito: 'restituito', sostituito: 'sostituito', da_sostituire: 'da sostituire' };
+    // una scheda per dipendente: si apre e mostra, kit per kit, tutti gli articoli; su ognuno "Segnala"
+    function schedaPersona(l) {
+      const tutte = S.dotazioni.filter(x => x.lavoratore_id === l.id && !['restituito', 'sostituito'].includes(x.stato)), ok = verificatoOggi(l.id);
+      const gruppi = new Map(); for (const x of tutte) { const k = x.kit || 'Articoli singoli'; if (!gruppi.has(k)) gruppi.set(k, []); gruppi.get(k).push(x); }
+      const attesa = new Set(S.mieSegnalazioni.filter(x => x.stato === 'da_verificare' && x.lavoratore_id === l.id).map(x => x.articolo_id));
+      return `<details class="dot-persona"${persone.length === 1 ? ' open' : ''}><summary><div class="chi">
+          <b>${esc(nome(l))}</b>
+          <span class="stato">${tutte.length ? esc(kitDi(l.id)) : 'nessuna dotazione registrata'}${presentiOggi.has(l.id) ? ' · presente oggi' : ''}</span>
+          ${tutte.some(x => x.stato !== 'attivo') ? '<span class="stato fuori">pezzi da sostituire</span>' : ''}
+          ${ok ? '<span class="stato dentro">✓ verificato oggi</span>' : ''}</div><span class="dot-apri" aria-hidden="true">›</span></summary>
+        ${[...gruppi].map(([k, voci]) => `<div class="dot-gruppo"><h4>${k === 'Articoli singoli' ? esc(k) : '📦 ' + esc(k)}</h4><ul class="lista">${voci.map(x => `<li>
+          <div class="chi"><b>${esc(x.articolo)}</b><span class="stato">${num(x.quantita)} ${esc(x.um || '')}${x.data_consegna ? ' · consegnato il ' + esc(fmt.data(String(x.data_consegna).slice(0, 10))) : ''}</span>
+            ${x.stato !== 'attivo' ? `<span class="stato fuori">${esc(STATO_DOT[x.stato] || x.stato)}</span>` : ''}${attesa.has(x.articolo_id) ? '<span class="stato">⏳ segnalazione in attesa dell\'ufficio</span>' : ''}</div>
+          <button class="btn vuoto piccolo" data-segv="${x.id}" data-l="${l.id}">Segnala</button></li>`).join('')}</ul></div>`).join('') || '<p class="vuota" style="padding:10px 0">Nessun articolo consegnato.</p>'}
+        <div class="dot-azioni">${tutte.length ? `<button class="btn ${ok ? 'vuoto' : 'rosso'}" data-ver="${l.id}">Verifica tutto</button>` : ''}<button class="btn vuoto" data-seg="${l.id}">Altra segnalazione</button></div>
+      </details>`;
+    }
     const el = pagina('Dotazioni (DPI)', `
       ${S.dotMancante ? '<p class="sola-lettura">Le dotazioni non sono ancora attive su questo collegamento: l\'ufficio deve aggiornare il collegamento dell\'app (script Supabase). Intanto puoi comunque inviare le segnalazioni.</p>' : ''}
       ${S.kit.length ? `<details class="dot-kit"><summary><b>Kit dell'azienda</b> (${S.kit.length}) – cosa contiene ognuno</summary><ul class="lista">${S.kit.map(k => `<li><div class="chi"><b>📦 ${esc(k.nome)}</b>
           <span class="stato">${esc(k.contenuto || 'vuoto')}</span>${k.descrizione ? `<span class="stato">${esc(k.descrizione)}</span>` : ''}</div></li>`).join('')}</ul></details>` : ''}
       <p class="nota">Per ogni dipendente presente controlla che abbia casco, scarpe, guanti e il resto: <b>Presente</b> o <b>Mancante</b>. Se manca o si rompe qualcosa, <b>segnalalo</b>: l'ufficio lo sostituisce.</p>
-      <ul class="lista">${persone.map(l => { const d = dotazioniDi(l.id), ok = verificatoOggi(l.id); return `<li><div class="chi">
-          <b>${esc(nome(l))}</b>
-          <span class="stato">${d.length ? esc(kitDi(l.id)) : 'nessuna dotazione registrata'}${presentiOggi.has(l.id) ? ' · presente oggi' : ''}</span>
-          ${S.dotazioni.some(x => x.lavoratore_id === l.id && x.stato !== 'attivo') ? '<span class="stato fuori">pezzi da sostituire</span>' : ''}
-          ${ok ? '<span class="stato dentro">✓ verificato oggi</span>' : ''}</div>
-          <div style="display:flex;flex-direction:column;gap:6px">${d.length ? `<button class="btn ${ok ? 'vuoto' : 'rosso'} piccolo" data-ver="${l.id}">Verifica</button>` : ''}<button class="btn vuoto piccolo" data-seg="${l.id}">Segnala</button></div></li>`; }).join('') || '<li class="vuota">Nessun dipendente in questo cantiere.</li>'}</ul>
+      <div class="dot-persone">${persone.map(schedaPersona).join('') || '<p class="vuota">Nessun dipendente in questo cantiere.</p>'}</div>
+      ${altri.length ? `<details class="dot-kit dot-altri"><summary><b>Altri dipendenti con dotazioni</b> (${altri.length})</summary><div class="dot-persone">${altri.map(schedaPersona).join('')}</div></details>` : ''}
       <button class="btn vuoto grande" id="dot-segnala" style="margin-top:12px">Nuova segnalazione</button>
       ${S.mieSegnalazioni.length ? `<h3 style="margin:18px 0 6px">Le tue segnalazioni</h3><ul class="lista">${S.mieSegnalazioni.slice(0, 15).map(x => { const l = S.lavoratori.find(z => z.id === x.lavoratore_id), a = S.dotazioni.find(z => z.articolo_id === x.articolo_id), e = ESITI[x.stato] || [x.stato, ''];
         return `<li><div class="chi"><b>${esc((TIPI_SEGN.find(t => t[0] === x.tipo) || [0, x.tipo])[1])}${a ? ' · ' + esc(a.articolo) : ''}</b><span class="stato">${l ? esc(nome(l)) + ' · ' : ''}${fmt.data(String(x.creato_il).slice(0, 10))}</span>
@@ -1325,6 +1411,7 @@
       <p class="nota">Tutto quello che invii arriva in ufficio con la tua firma, il cantiere, la data e l'ora.</p>`);
     $$('[data-ver]', el).forEach(b => b.onclick = () => verificaDotazioni(Number(b.dataset.ver)));
     $$('[data-seg]', el).forEach(b => b.onclick = () => segnalaDotazione(Number(b.dataset.seg)));
+    $$('[data-segv]', el).forEach(b => b.onclick = () => segnalaDotazione(Number(b.dataset.l), Number(b.dataset.segv)));
     $('#dot-segnala', el).onclick = () => segnalaDotazione(null);
   }
   function verificaDotazioni(lavId) {
@@ -1356,7 +1443,7 @@
       } catch (e) { b.disabled = false; avviso(e.message || 'Non inviato', { errore: true }); }
     };
   }
-  function segnalaDotazione(lavId) {
+  function segnalaDotazione(lavId, voceScelta) {
     const persone = personeDotazioni().length ? personeDotazioni() : S.lavoratori;
     const articoliDi = id => { const l = id ? dotazioniDi(id) : []; const tutti = [...new Map(S.dotazioni.map(x => [x.articolo_id, x])).values()];
       return [...l.map(x => ({ v: x.articolo_id, voce: x.id, t: x.articolo })), ...tutti.filter(x => !l.some(y => y.articolo_id === x.articolo_id)).map(x => ({ v: x.articolo_id, voce: null, t: x.articolo + ' (non in dotazione)' }))]; };
@@ -1372,6 +1459,8 @@
     let tipo = '';
     const art = () => { const id = Number($('#sd-l', f.el).value); const l = articoliDi(id); $('#sd-a', f.el).innerHTML = l.length ? '<option value="">— scegli —</option>' + l.map(x => `<option value="${x.v}" data-voce="${x.voce || ''}">${esc(x.t)}</option>`).join('') : '<option value="">Nessun articolo registrato</option>'; };
     art(); $('#sd-l', f.el).onchange = art;
+    if (voceScelta) { const o = [...$('#sd-a', f.el).options].find(o => Number(o.dataset.voce) === voceScelta); if (o) o.selected = true;
+      const d = S.dotazioni.find(x => x.id === voceScelta); if (d) { $('#sd-q', f.el).value = 1; $('#sd-q', f.el).max = Number(d.quantita) || ''; } }
     $$('[data-t]', f.el).forEach(b => b.onclick = () => { tipo = b.dataset.t; $$('[data-t]', f.el).forEach(x => x.classList.toggle('attiva', x === b)); });
     $('#sd-no', f.el).onclick = f.chiudi;
     $('#sd-ok', f.el).onclick = async () => {
@@ -1536,7 +1625,7 @@
     lavorazioni: testoGiornale('lavorazioni', 'Lavorazioni extra', 'Lavori fatti oggi in più, non previsti nel preventivo', 'es. Rimozione di 20 m di guardrail danneggiato non previsto'),
     materiali: testoGiornale('materiali', 'Materiali e attrezzature', 'Materiali e attrezzature arrivati o usati', 'es. Arrivati 40 paletti C120, usati 25 sacchi di cemento, noleggiato un generatore'),
     note: testoGiornale('note', 'Note e problemi', 'Visite, imprevisti, guasti, richieste all\'ufficio', 'es. Visita del direttore lavori alle 10. Escavatore perde olio.'),
-    foto: fotoPagina, documenti: documentiPagina, spese: spesePagina, riepilogo,
+    foto: fotoPagina, documenti: documentiPagina, spese: spesePagina, pasti: pastiPagina, riepilogo,
     avanzamento: avanzamentoPagina, squadra: squadraPagina, posizioni: posizioniPagina, caricadoc: caricaDocPagina, dotazioni: dotazioniPagina
   };
 

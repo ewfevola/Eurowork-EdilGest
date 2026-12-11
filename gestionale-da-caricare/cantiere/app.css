@@ -240,3 +240,21 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .registrazioni li.toccabile { cursor: pointer; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .registrazioni li.toccabile:active { background: var(--fondo); }
 .registrazioni .freccia-reg { color: var(--grigio); font-size: 22px; line-height: 1; margin-left: -4px; }
+/* Dotazioni: una scheda per dipendente che si apre e mostra, kit per kit, tutti gli articoli */
+.dot-kit summary { display: block; line-height: 1.4; }
+.dot-persone { display: flex; flex-direction: column; gap: 10px; margin: 0 0 4px; }
+.dot-persona { background: #fff; border: 1px solid var(--bordo); border-radius: 16px; overflow: hidden; }
+.dot-persona > summary { list-style: none; display: flex; align-items: center; gap: 10px; padding: 12px 14px; min-height: 64px; cursor: pointer; }
+.dot-persona > summary::-webkit-details-marker { display: none; }
+.dot-persona > summary .chi { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.dot-persona > summary .chi b { font-size: 15.5px; }
+.dot-apri { font-size: 26px; line-height: 1; color: var(--grigio); transition: transform .2s; }
+.dot-persona[open] .dot-apri { transform: rotate(90deg); }
+.dot-persona[open] > summary { border-bottom: 1px solid var(--bordo); }
+.dot-gruppo { padding: 10px 14px 0; }
+.dot-gruppo h4 { margin: 0 0 4px; font-size: 13px; font-weight: 800; letter-spacing: .03em; color: var(--grigio); text-transform: uppercase; }
+.dot-gruppo .lista { border: 0; border-radius: 0; background: transparent; }
+.dot-gruppo .lista li { padding: 10px 0; min-height: 56px; }
+.dot-azioni { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 12px 14px 14px; }
+.dot-altri { margin-top: 12px; }
+.dot-altri .dot-persone { margin-top: 10px; }
