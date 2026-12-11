@@ -97,6 +97,7 @@
     squadra: '<circle cx="8" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M2.5 20a5.5 5.5 0 0 1 11 0"/><path d="M14 20a4 4 0 0 1 7.5-2"/>',
     posizioni: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
     avanzamento: '<path d="M3 20h18"/><path d="M6 16v-5M11 16V8M16 16v-3M21 16V5"/>',
+    dotazioni: '<path d="M12 3 5 6v5c0 4.4 3 8.4 7 10 4-1.6 7-5.6 7-10V6z"/><path d="m9 12 2 2 4-4"/>',
     caricadoc: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M12 18v-6M9 15l3-3 3 3"/>',
     note: '<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
     cantiere: '<path d="M3 21h18"/><path d="M5 21v-4a7 7 0 0 1 14 0v4"/><path d="M12 10V7"/><path d="M9 7h6"/>',
@@ -116,6 +117,7 @@
     cantiereId: null, giorno: null,
     giornale: null, timb: [], oreMezzi: [], docs: [],
     voci: [], registrazioni: [], inviate: [],
+    dotazioni: [], mieSegnalazioni: [], verificheOggi: [],
     offline: false
   };
   const cantiere = () => S.cantieri.find(c => c.id === S.cantiereId) || null;
@@ -155,7 +157,7 @@
     });
     setInterval(async () => {
       if (document.hidden || !S.profilo || location.hash || $('.velo')) return;
-      try { await caricaElenchi(); await Promise.all([caricaGiornata(), caricaSquadre()]); if (!location.hash && !$('.velo')) home(); } catch {}
+      try { await caricaElenchi(); await Promise.all([caricaGiornata(), caricaSquadre(), caricaDotazioni().catch(() => {})]); if (!location.hash && !$('.velo')) home(); } catch {}
     }, 15000);
     window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); S.installa = e; if (!S.profilo) aggiornaInstalla(); else if (!location.hash) disegna(); });
     window.addEventListener('appinstalled', () => { S.installa = null; aggiornaInstalla(); avviso('App installata: la trovi tra le app del telefono'); });
@@ -233,6 +235,7 @@
       S.cantiereId = (S.cantieri.find(c => c.id === salvato) || S.cantieri[0] || {}).id || null;
       S.giorno = oggi();
       await caricaGiornata();
+      await caricaDotazioni().catch(() => {});
       await aggiornaCoda().catch(() => {});
       disegna();
       setTimeout(() => svuotaCoda(), 2000);
@@ -296,8 +299,18 @@
     const arrivate = new Set(reg.map(r => r.id));
     S.voci = voci; S.registrazioni = reg; S.inviate = mie.filter(r => !arrivate.has(r.id));
   }
+  // Dotazioni (DPI, abbigliamento, attrezzi): cosa ha ognuno (SOLO nomi, quantità e stato), le mie segnalazioni, le verifiche di oggi
+  async function caricaDotazioni() {
+    const c = S.cantiereId;
+    const [dot, mie, ver] = await Promise.all([
+      facoltativo('dotazioni', () => db.lista('app_dotazioni', { sel: 'id,lavoratore_id,articolo_id,articolo,um,quantita,stato,kit,data_consegna', ordina: 'articolo' })),
+      facoltativo('dot-mie', () => db.lista('app_dotazioni_segnalazioni', { sel: 'id,lavoratore_id,articolo_id,tipo,quantita,stato,esito_note,creato_il', eq: { creato_da: io() }, ordina: 'id.desc', limite: 40 })),
+      c ? facoltativo('dot-ver:' + c, () => db.lista('app_dotazioni_verifiche', { sel: 'id,lavoratore_id,eseguita_il', eq: { cantiere_id: c }, gte: { eseguita_il: new Date(Date.now() - 86400e3).toISOString() } })) : []
+    ]);
+    S.dotazioni = dot; S.mieSegnalazioni = mie; S.verificheOggi = ver.filter(v => fmt.oggi() === new Date(v.eseguita_il).toLocaleDateString('sv-SE', { timeZone: FUSO }));
+  }
   async function ricarica(avvisa = true) {
-    try { await caricaElenchi(); await Promise.all([caricaGiornata(), caricaSquadre()]); disegna(); if (avvisa) avviso(S.offline ? 'Senza rete: mostro gli ultimi dati salvati' : 'Dati aggiornati'); }
+    try { await caricaElenchi(); await Promise.all([caricaGiornata(), caricaSquadre(), caricaDotazioni().catch(() => {})]); disegna(); if (avvisa) avviso(S.offline ? 'Senza rete: mostro gli ultimi dati salvati' : 'Dati aggiornati'); }
     catch (e) { errore(e); }
   }
 
@@ -368,7 +381,9 @@
   const ALTRI = [
     { k: 'squadra', t: 'Squadra e documenti', s: () => { const sq = squadraQui(), n = sq.filter(l => documentiDi(l.id).scaduti.length).length; return n ? { allarme: true, x: `${n} con documenti scaduti` } : { x: sq.length ? `${sq.length} ${sq.length === 1 ? 'persona' : 'persone'}` : 'Chi lavora qui' }; } },
     { k: 'posizioni', t: 'Dove sono i mezzi', s: () => ({ x: 'Posizione GPS' }) },
-    { k: 'caricadoc', t: 'Documento dipendente', s: () => ({ x: 'Foto, letta da sola' }) }
+    { k: 'caricadoc', t: 'Documento dipendente', s: () => ({ x: 'Foto, letta da sola' }) },
+    { k: 'dotazioni', t: 'Dotazioni (DPI)', s: () => { const da = daVerificareOggi().length, e = S.mieSegnalazioni.filter(x => x.stato !== 'da_verificare' && !memo.leggi('esito-visto:' + x.id)).length;
+      return e ? { allarme: true, x: `${e} ${e === 1 ? 'risposta' : 'risposte'} dall'ufficio` } : { x: da ? `${da} da verificare oggi` : 'Verifica e segnala' }; } }
   ];
 
   function disegna() {
@@ -799,6 +814,7 @@
   S.coda = [];
   const eRete = e => e && (e.codice === 'rete' || e.name === 'TypeError' || /failed to fetch|network|load failed/i.test(e.message || ''));
   const DESCR_CODA = v => v.tipo === 'doc' ? (v.categoria === 'Foto' ? 'Foto' : v.categoria === CAT_SPESE ? v.titolo : `${v.categoria}: ${v.titolo}`)
+    : v.tipo === 'verifica' ? `Verifica dotazioni: ${v.chi || ''}` : v.tipo === 'segnalazione' ? `Segnalazione dotazioni: ${v.chi || ''}`
     : v.tipo === 'ore' ? `Ore mezzo: ${fmt.ore(v.dati.ore)} h` : v.tipo === 'quantita' ? `Quantità: ${v.dati.quantita} (${v.voce || 'voce'})` : v.tipo === 'giornale' ? `Giornale: ${Object.keys(v.dati).join(', ')}` : v.tipo;
   async function aggiornaCoda() {
     S.coda = (await CODA.tutte()).filter(v => !v.utente || v.utente === io());
@@ -810,6 +826,12 @@
     if (v.tipo === 'ore') return db.inserisci('ore_mezzi', v.dati);
     if (v.tipo === 'quantita') return db.inserisci('app_avanzamenti', v.dati);
     if (v.tipo === 'giornale') return salvaGiornaleSu(v.dati, v.cantiereId, v.giorno);
+    if (v.tipo === 'verifica') return db.inserisci('app_dotazioni_verifiche', v.dati);
+    if (v.tipo === 'segnalazione') {
+      const dati = { ...v.dati };
+      if (v.blob && !dati.foto_documento_id) { const d = await caricaDocumentoSu(v.blob, v.nome, { categoria: 'Dotazioni', titolo: v.titolo || 'Foto segnalazione dotazioni', cantiereId: v.cantiereId, giorno: v.giorno }); dati.foto_documento_id = (Array.isArray(d) ? d[0] : d).id; v.dati.foto_documento_id = dati.foto_documento_id; }
+      return db.inserisci('app_dotazioni_segnalazioni', dati);
+    }
   }
   // prova subito; se manca la rete mette in coda e risponde { inCoda: true }
   async function oraOInCoda(v) {
@@ -1145,6 +1167,105 @@
     $$('[data-doc]', el).forEach(b => b.onclick = () => { S.docPer = Number(b.dataset.doc); location.hash = 'caricadoc'; });
   }
 
+  // ---------- Dotazioni: verifica (presente / mancante) e segnalazioni ----------
+  const TIPI_SEGN = [['smarrimento', 'Smarrimento', '❓'], ['furto', 'Furto', '🚨'], ['rottura', 'Rottura', '💥'], ['usura', 'Usura', '🧤'], ['mancanza', 'Mancanza', '➖'], ['sostituzione', 'Sostituzione necessaria', '🔁']];
+  const ESITI = { da_verificare: ['In attesa dell\'ufficio', ''], approvata: ['Approvata', 'dentro'], respinta: ['Respinta', 'fuori'], completata: ['Completata: consegnato', 'dentro'] };
+  const dotazioniDi = id => S.dotazioni.filter(d => d.lavoratore_id === id && d.stato === 'attivo');
+  const verificatoOggi = id => S.verificheOggi.some(v => v.lavoratore_id === id) || S.coda.some(x => x.tipo === 'verifica' && x.dati.lavoratore_id === id && x.cantiereId === S.cantiereId && x.giorno === oggi());
+  // chi c'è oggi in cantiere (ha timbrato qui) o è nella squadra: è chi si verifica
+  const personeDotazioni = () => {
+    const ids = new Set([...S.timb.filter(t => t.cantiere_id === S.cantiereId).map(t => t.lavoratore_id), ...squadraQui().map(l => l.id)]);
+    const l = S.lavoratori.filter(x => ids.has(x.id));
+    return (l.length ? l : S.lavoratori.filter(x => dotazioniDi(x.id).length)).sort((a, b) => `${a.cognome} ${a.nome}`.localeCompare(`${b.cognome} ${b.nome}`));
+  };
+  const daVerificareOggi = () => S.giorno === oggi() ? personeDotazioni().filter(l => dotazioniDi(l.id).length && !verificatoOggi(l.id)) : [];
+  function dotazioniPagina() {
+    const persone = personeDotazioni(), presentiOggi = new Set(S.timb.filter(t => t.cantiere_id === S.cantiereId).map(t => t.lavoratore_id));
+    const nome = l => `${l.cognome} ${l.nome}`;
+    S.mieSegnalazioni.filter(x => x.stato !== 'da_verificare').forEach(x => memo.scrivi('esito-visto:' + x.id, true));
+    const el = pagina('Dotazioni (DPI)', `
+      <p class="nota">Per ogni dipendente presente controlla che abbia casco, scarpe, guanti e il resto: <b>Presente</b> o <b>Mancante</b>. Se manca o si rompe qualcosa, <b>segnalalo</b>: l'ufficio lo sostituisce.</p>
+      <ul class="lista">${persone.map(l => { const d = dotazioniDi(l.id), ok = verificatoOggi(l.id); return `<li><div class="chi">
+          <b>${esc(nome(l))}</b>
+          <span class="stato">${d.length ? `${d.length} ${d.length === 1 ? 'articolo' : 'articoli'} in dotazione` : 'nessuna dotazione registrata'}${presentiOggi.has(l.id) ? ' · presente oggi' : ''}</span>
+          ${ok ? '<span class="stato dentro">✓ verificato oggi</span>' : ''}</div>
+          <div style="display:flex;flex-direction:column;gap:6px">${d.length ? `<button class="btn ${ok ? 'vuoto' : 'rosso'} piccolo" data-ver="${l.id}">Verifica</button>` : ''}<button class="btn vuoto piccolo" data-seg="${l.id}">Segnala</button></div></li>`; }).join('') || '<li class="vuota">Nessun dipendente in questo cantiere.</li>'}</ul>
+      <button class="btn vuoto grande" id="dot-segnala" style="margin-top:12px">Nuova segnalazione</button>
+      ${S.mieSegnalazioni.length ? `<h3 style="margin:18px 0 6px">Le tue segnalazioni</h3><ul class="lista">${S.mieSegnalazioni.slice(0, 15).map(x => { const l = S.lavoratori.find(z => z.id === x.lavoratore_id), a = S.dotazioni.find(z => z.articolo_id === x.articolo_id), e = ESITI[x.stato] || [x.stato, ''];
+        return `<li><div class="chi"><b>${esc((TIPI_SEGN.find(t => t[0] === x.tipo) || [0, x.tipo])[1])}${a ? ' · ' + esc(a.articolo) : ''}</b><span class="stato">${l ? esc(nome(l)) + ' · ' : ''}${fmt.data(String(x.creato_il).slice(0, 10))}</span>
+          <span class="stato ${e[1]}">${esc(e[0])}${x.esito_note ? ' – ' + esc(x.esito_note) : ''}</span></div></li>`; }).join('')}</ul>` : ''}
+      <p class="nota">Tutto quello che invii arriva in ufficio con la tua firma, il cantiere, la data e l'ora.</p>`);
+    $$('[data-ver]', el).forEach(b => b.onclick = () => verificaDotazioni(Number(b.dataset.ver)));
+    $$('[data-seg]', el).forEach(b => b.onclick = () => segnalaDotazione(Number(b.dataset.seg)));
+    $('#dot-segnala', el).onclick = () => segnalaDotazione(null);
+  }
+  function verificaDotazioni(lavId) {
+    const l = S.lavoratori.find(x => x.id === lavId), d = dotazioniDi(lavId);
+    const f = foglio(`<h2>Verifica – ${esc(l.cognome)} ${esc(l.nome)}</h2>
+      <p class="nota">Per ogni articolo tocca <b>Presente</b> o <b>Mancante</b>.</p>
+      <ul class="lista dot-check">${d.map(x => `<li data-v="${x.id}"><div class="chi"><b>${esc(x.articolo)}</b><span class="stato">${num(x.quantita)} ${esc(x.um || '')}${x.kit ? ' · ' + esc(x.kit) : ''}</span></div>
+        <div class="dot-scelta"><button type="button" class="scelta" data-p="1">○ Presente</button><button type="button" class="scelta" data-p="0">○ Mancante</button></div></li>`).join('')}</ul>
+      <button type="button" class="btn vuoto piccolo" id="dv-tutti" style="margin:8px 0">Tutto presente</button>
+      <div class="campo"><label for="dv-note">Note (facoltative)</label><input id="dv-note" maxlength="300"></div>
+      <button class="btn rosso grande" id="dv-ok">Conferma la verifica</button><button class="btn vuoto grande" id="dv-no">Annulla</button>`);
+    const scelte = new Map();
+    const segna = (li, p) => { scelte.set(Number(li.dataset.v), p); $$('[data-p]', li).forEach(b => { const on = b.dataset.p === (p ? '1' : '0'); b.classList.toggle('attiva', on); b.textContent = (on ? '● ' : '○ ') + (b.dataset.p === '1' ? 'Presente' : 'Mancante'); }); };
+    $$('li[data-v]', f.el).forEach(li => $$('[data-p]', li).forEach(b => b.onclick = () => segna(li, b.dataset.p === '1')));
+    $('#dv-tutti', f.el).onclick = () => $$('li[data-v]', f.el).forEach(li => segna(li, true));
+    $('#dv-no', f.el).onclick = f.chiudi;
+    $('#dv-ok', f.el).onclick = async () => {
+      if (scelte.size < d.length) return avviso(`Manca la scelta per ${d.length - scelte.size} ${d.length - scelte.size === 1 ? 'articolo' : 'articoli'}: tocca Presente o Mancante.`, { errore: true });
+      const righe = d.map(x => ({ voce_id: x.id, articolo_id: x.articolo_id, articolo: x.articolo, quantita: Number(x.quantita), presente: scelte.get(x.id) }));
+      const b = $('#dv-ok', f.el); b.disabled = true;
+      try {
+        const r = await oraOInCoda({ tipo: 'verifica', chi: `${l.cognome} ${l.nome}`, cantiereId: S.cantiereId, giorno: oggi(), utente: io(),
+          dati: { cantiere_id: S.cantiereId, lavoratore_id: lavId, righe, note: $('#dv-note', f.el).value.trim() } });
+        f.chiudi();
+        const m = righe.filter(x => !x.presente).length;
+        avviso(r && r.inCoda ? 'Senza rete: la verifica parte appena torna il campo' : m ? `Verifica inviata: ${m} ${m === 1 ? 'mancante segnalato' : 'mancanti segnalati'} all'ufficio` : 'Verifica inviata: tutto presente');
+        if (!(r && r.inCoda)) S.verificheOggi.push({ lavoratore_id: lavId, eseguita_il: new Date().toISOString() });
+        dotazioniPagina();
+      } catch (e) { b.disabled = false; avviso(e.message || 'Non inviato', { errore: true }); }
+    };
+  }
+  function segnalaDotazione(lavId) {
+    const persone = personeDotazioni().length ? personeDotazioni() : S.lavoratori;
+    const articoliDi = id => { const l = id ? dotazioniDi(id) : []; const tutti = [...new Map(S.dotazioni.map(x => [x.articolo_id, x])).values()];
+      return [...l.map(x => ({ v: x.articolo_id, voce: x.id, t: x.articolo })), ...tutti.filter(x => !l.some(y => y.articolo_id === x.articolo_id)).map(x => ({ v: x.articolo_id, voce: null, t: x.articolo + ' (non in dotazione)' }))]; };
+    const f = foglio(`<h2>Segnalazione dotazioni</h2>
+      <div class="campo"><label for="sd-l">Dipendente</label><select id="sd-l"><option value="">— scegli —</option>${persone.map(l => `<option value="${l.id}" ${l.id === lavId ? 'selected' : ''}>${esc(l.cognome)} ${esc(l.nome)}</option>`).join('')}</select></div>
+      <div class="campo"><label for="sd-a">Articolo</label><select id="sd-a"></select></div>
+      <div class="campo"><span class="campo-titolo">Cosa è successo?</span><div class="scelte">${TIPI_SEGN.map(([k, t, i]) => `<button type="button" class="scelta" data-t="${k}"><span>${i}</span>${esc(t)}</button>`).join('')}</div></div>
+      <div class="campo"><label for="sd-q">Quantità</label><input id="sd-q" type="number" inputmode="decimal" min="1" step="1" value="1"></div>
+      <div class="campo"><label for="sd-m">Motivazione</label><input id="sd-m" maxlength="300" placeholder="es. caduto dal ponteggio"></div>
+      <div class="campo"><label for="sd-n">Note (facoltative)</label><input id="sd-n" maxlength="300"></div>
+      <div class="campo"><label for="sd-f">Foto (facoltativa)</label><input id="sd-f" type="file" accept="image/*" capture="environment"></div>
+      <button class="btn rosso grande" id="sd-ok">Invia la segnalazione</button><button class="btn vuoto grande" id="sd-no">Annulla</button>`);
+    let tipo = '';
+    const art = () => { const id = Number($('#sd-l', f.el).value); const l = articoliDi(id); $('#sd-a', f.el).innerHTML = l.length ? '<option value="">— scegli —</option>' + l.map(x => `<option value="${x.v}" data-voce="${x.voce || ''}">${esc(x.t)}</option>`).join('') : '<option value="">Nessun articolo registrato</option>'; };
+    art(); $('#sd-l', f.el).onchange = art;
+    $$('[data-t]', f.el).forEach(b => b.onclick = () => { tipo = b.dataset.t; $$('[data-t]', f.el).forEach(x => x.classList.toggle('attiva', x === b)); });
+    $('#sd-no', f.el).onclick = f.chiudi;
+    $('#sd-ok', f.el).onclick = async () => {
+      const l = Number($('#sd-l', f.el).value), sel = $('#sd-a', f.el), a = Number(sel.value) || null, q = Number(String($('#sd-q', f.el).value).replace(',', '.'));
+      if (!l) return avviso('Scegli il dipendente.', { errore: true });
+      if (!tipo) return avviso('Tocca cosa è successo (smarrimento, rottura…).', { errore: true });
+      if (!(q > 0)) return avviso('Scrivi la quantità.', { errore: true });
+      const b = $('#sd-ok', f.el); b.disabled = true;
+      try {
+        const file0 = $('#sd-f', f.el).files[0], lav = S.lavoratori.find(x => x.id === l);
+        let blob = null; if (file0) { const fc = await comprimi(file0); blob = new File([fc], fc.name || file0.name || 'foto.jpg', { type: fc.type || file0.type || 'image/jpeg' }); }
+        const voce = Number((sel.selectedOptions[0] || {}).dataset ? sel.selectedOptions[0].dataset.voce : '') || null;
+        const r = await oraOInCoda({ tipo: 'segnalazione', chi: lav ? `${lav.cognome} ${lav.nome}` : '', cantiereId: S.cantiereId, giorno: oggi(), utente: io(), blob, nome: file0 ? file0.name : '',
+          titolo: `Foto segnalazione ${tipo}${lav ? ' – ' + lav.cognome + ' ' + lav.nome : ''}`,
+          dati: { cantiere_id: S.cantiereId, lavoratore_id: l, articolo_id: a, voce_id: voce, tipo, quantita: q, motivazione: $('#sd-m', f.el).value.trim(), note: $('#sd-n', f.el).value.trim() } });
+        f.chiudi(); avviso(r && r.inCoda ? 'Senza rete: la segnalazione parte appena torna il campo' : 'Segnalazione inviata all\'ufficio');
+        if (!(r && r.inCoda)) { try { await caricaDotazioni(); } catch {} }
+        dotazioniPagina();
+      } catch (e) { b.disabled = false; avviso(e.message || 'Non inviata', { errore: true }); }
+    };
+  }
+
   // ---------- Dove sono i mezzi (GPS SafeFleet, tramite il gestionale) ----------
   const minuti = v => v ? (Date.now() - new Date(v)) / 6e4 : Infinity;
   function durata(v) { const m = minuti(v); if (m < 60) return Math.max(1, Math.round(m)) + ' min'; if (m < 48 * 60) return Math.round(m / 60) + ' ore'; return Math.round(m / 1440) + ' giorni'; }
@@ -1288,7 +1409,7 @@
     materiali: testoGiornale('materiali', 'Materiali e attrezzature', 'Materiali e attrezzature arrivati o usati', 'es. Arrivati 40 paletti C120, usati 25 sacchi di cemento, noleggiato un generatore'),
     note: testoGiornale('note', 'Note e problemi', 'Visite, imprevisti, guasti, richieste all\'ufficio', 'es. Visita del direttore lavori alle 10. Escavatore perde olio.'),
     foto: fotoPagina, documenti: documentiPagina, spese: spesePagina, riepilogo,
-    avanzamento: avanzamentoPagina, squadra: squadraPagina, posizioni: posizioniPagina, caricadoc: caricaDocPagina
+    avanzamento: avanzamentoPagina, squadra: squadraPagina, posizioni: posizioniPagina, caricadoc: caricaDocPagina, dotazioni: dotazioniPagina
   };
 
   avvio();

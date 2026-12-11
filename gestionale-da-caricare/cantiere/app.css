@@ -220,3 +220,11 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 /* firma: chi invia */
 .firma-nota { margin: 18px 4px 8px; font-size: 13px; line-height: 1.4; color: var(--grigio); text-align: center; }
 .firma-nota b { color: var(--testo, inherit); }
+
+/* Dotazioni: verifica presente / mancante */
+.dot-check li { flex-wrap: wrap; }
+.dot-scelta { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
+.dot-scelta .scelta { min-height: 52px; font-size: 15px; font-weight: 700; }
+.dot-scelta .scelta[data-p="0"].attiva { border-color: var(--rosso); }
+.dot-scelta .scelta[data-p="1"].attiva { border-color: var(--verde); background: #e8f5ee; color: var(--verde); }
+.stato.fuori { color: var(--rosso); font-weight: 700; }
