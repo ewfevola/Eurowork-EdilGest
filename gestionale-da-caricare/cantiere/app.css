@@ -228,3 +228,6 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; justif
 .dot-scelta .scelta[data-p="0"].attiva { border-color: var(--rosso); }
 .dot-scelta .scelta[data-p="1"].attiva { border-color: var(--verde); background: #e8f5ee; color: var(--verde); }
 .stato.fuori { color: var(--rosso); font-weight: 700; }
+.dot-kit { background: #fff; border: 1px solid var(--bordo); border-radius: 14px; padding: 10px 14px; margin: 0 0 12px; }
+.dot-kit summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; gap: 6px; }
+.dot-kit .lista li { padding-left: 0; padding-right: 0; }

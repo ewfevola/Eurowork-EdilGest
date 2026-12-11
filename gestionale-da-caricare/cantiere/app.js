@@ -117,7 +117,7 @@
     cantiereId: null, giorno: null,
     giornale: null, timb: [], oreMezzi: [], docs: [],
     voci: [], registrazioni: [], inviate: [],
-    dotazioni: [], mieSegnalazioni: [], verificheOggi: [],
+    dotazioni: [], mieSegnalazioni: [], verificheOggi: [], kit: [], dotMancante: false,
     offline: false
   };
   const cantiere = () => S.cantieri.find(c => c.id === S.cantiereId) || null;
@@ -302,6 +302,10 @@
   // Dotazioni (DPI, abbigliamento, attrezzi): cosa ha ognuno (SOLO nomi, quantità e stato), le mie segnalazioni, le verifiche di oggi
   async function caricaDotazioni() {
     const c = S.cantiereId;
+    // se nel cloud mancano le tabelle delle dotazioni (script Supabase non ancora incollato) lo si dice chiaramente
+    const manca = e => /PGRST20|Could not find|does not exist|schema cache|404/i.test(`${e && e.codice} ${e && e.message}`);
+    S.dotMancante = false;
+    S.kit = await conCopia('kit', () => db.lista('app_kit', { sel: 'id,nome,descrizione,contenuto', ordina: 'nome' })).catch(e => { if (e && e.codice === 'sessione') throw e; if (manca(e)) S.dotMancante = true; return memo.leggi('copia:kit') || []; });
     const [dot, mie, ver] = await Promise.all([
       facoltativo('dotazioni', () => db.lista('app_dotazioni', { sel: 'id,lavoratore_id,articolo_id,articolo,um,quantita,stato,kit,data_consegna', ordina: 'articolo' })),
       facoltativo('dot-mie', () => db.lista('app_dotazioni_segnalazioni', { sel: 'id,lavoratore_id,articolo_id,tipo,quantita,stato,esito_note,creato_il', eq: { creato_da: io() }, ordina: 'id.desc', limite: 40 })),
@@ -1171,6 +1175,8 @@
   const TIPI_SEGN = [['smarrimento', 'Smarrimento', '❓'], ['furto', 'Furto', '🚨'], ['rottura', 'Rottura', '💥'], ['usura', 'Usura', '🧤'], ['mancanza', 'Mancanza', '➖'], ['sostituzione', 'Sostituzione necessaria', '🔁']];
   const ESITI = { da_verificare: ['In attesa dell\'ufficio', ''], approvata: ['Approvata', 'dentro'], respinta: ['Respinta', 'fuori'], completata: ['Completata: consegnato', 'dentro'] };
   const dotazioniDi = id => S.dotazioni.filter(d => d.lavoratore_id === id && d.stato === 'attivo');
+  // i kit (o gli articoli singoli) di un dipendente, in una riga: "KIT OPERAIO STANDARD · Casco"
+  const kitDi = id => { const d = S.dotazioni.filter(x => x.lavoratore_id === id && x.stato === 'attivo'); const kit = [...new Set(d.map(x => x.kit).filter(Boolean))]; return kit.length ? kit.join(' · ') : `${d.length} ${d.length === 1 ? 'articolo' : 'articoli'}`; };
   const verificatoOggi = id => S.verificheOggi.some(v => v.lavoratore_id === id) || S.coda.some(x => x.tipo === 'verifica' && x.dati.lavoratore_id === id && x.cantiereId === S.cantiereId && x.giorno === oggi());
   // chi c'è oggi in cantiere (ha timbrato qui) o è nella squadra: è chi si verifica
   const personeDotazioni = () => {
@@ -1184,10 +1190,14 @@
     const nome = l => `${l.cognome} ${l.nome}`;
     S.mieSegnalazioni.filter(x => x.stato !== 'da_verificare').forEach(x => memo.scrivi('esito-visto:' + x.id, true));
     const el = pagina('Dotazioni (DPI)', `
+      ${S.dotMancante ? '<p class="sola-lettura">Le dotazioni non sono ancora attive su questo collegamento: l\'ufficio deve aggiornare il collegamento dell\'app (script Supabase). Intanto puoi comunque inviare le segnalazioni.</p>' : ''}
+      ${S.kit.length ? `<details class="dot-kit"><summary><b>Kit dell'azienda</b> (${S.kit.length}) – cosa contiene ognuno</summary><ul class="lista">${S.kit.map(k => `<li><div class="chi"><b>📦 ${esc(k.nome)}</b>
+          <span class="stato">${esc(k.contenuto || 'vuoto')}</span>${k.descrizione ? `<span class="stato">${esc(k.descrizione)}</span>` : ''}</div></li>`).join('')}</ul></details>` : ''}
       <p class="nota">Per ogni dipendente presente controlla che abbia casco, scarpe, guanti e il resto: <b>Presente</b> o <b>Mancante</b>. Se manca o si rompe qualcosa, <b>segnalalo</b>: l'ufficio lo sostituisce.</p>
       <ul class="lista">${persone.map(l => { const d = dotazioniDi(l.id), ok = verificatoOggi(l.id); return `<li><div class="chi">
           <b>${esc(nome(l))}</b>
-          <span class="stato">${d.length ? `${d.length} ${d.length === 1 ? 'articolo' : 'articoli'} in dotazione` : 'nessuna dotazione registrata'}${presentiOggi.has(l.id) ? ' · presente oggi' : ''}</span>
+          <span class="stato">${d.length ? esc(kitDi(l.id)) : 'nessuna dotazione registrata'}${presentiOggi.has(l.id) ? ' · presente oggi' : ''}</span>
+          ${S.dotazioni.some(x => x.lavoratore_id === l.id && x.stato !== 'attivo') ? '<span class="stato fuori">pezzi da sostituire</span>' : ''}
           ${ok ? '<span class="stato dentro">✓ verificato oggi</span>' : ''}</div>
           <div style="display:flex;flex-direction:column;gap:6px">${d.length ? `<button class="btn ${ok ? 'vuoto' : 'rosso'} piccolo" data-ver="${l.id}">Verifica</button>` : ''}<button class="btn vuoto piccolo" data-seg="${l.id}">Segnala</button></div></li>`; }).join('') || '<li class="vuota">Nessun dipendente in questo cantiere.</li>'}</ul>
       <button class="btn vuoto grande" id="dot-segnala" style="margin-top:12px">Nuova segnalazione</button>
