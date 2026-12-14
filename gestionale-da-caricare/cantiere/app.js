@@ -15,7 +15,7 @@
   // accesso completo (lo sceglie l'ufficio): senza, si vedono solo le cose caricate da sé (lo decide anche il database)
   const nomeUtente = id => (id && S.nomi[id]) || 'Un altro capocantiere';
   const completo = () => !!S.profilo && (S.profilo.ruolo === 'admin' || S.profilo.accesso_completo !== false);
-  const VERSIONE_APP = 'cantiere-v21';   // uguale a VERSIONE in sw.js: quando cambi l'app, aumentale tutte e due
+  const VERSIONE_APP = 'cantiere-v22';   // uguale a VERSIONE in sw.js: quando cambi l'app, aumentale tutte e due
   const fmt = {
     oggi: () => new Intl.DateTimeFormat('en-CA', { timeZone: FUSO }).format(new Date()),
     piuGiorni(d, n) { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); },
@@ -1109,7 +1109,7 @@
     S.registrazioni.filter(r => r.giorno === S.giorno && !r.annullata && r.stato !== 'rifiutata').forEach(r => aggiungi(r.voce_id, r.quantita));
     S.inviate.filter(r => r.giorno === S.giorno).forEach(r => aggiungi(r.voce_id, r.quantita));
     S.coda.filter(x => x.tipo === 'quantita' && x.cantiereId === S.cantiereId && x.dati.giorno === S.giorno).forEach(x => aggiungi(x.dati.voce_id, x.dati.quantita));
-    return [...tot].map(([id, q]) => { const v = S.voci.find(x => x.id === id); return `${v ? v.descrizione : 'Voce'}: ${num(q)} ${v && v.um ? v.um : ''}`.trim(); });
+    return [...tot].map(([id, q]) => { const v = S.voci.find(x => x.id === id); return q ? `${v ? v.descrizione : 'Voce'}: ${num(q)} ${v && v.um ? v.um : ''}`.trim() : `${v ? v.descrizione : 'Voce'} (solo descrizione)`; });
   }
 
   // ---------- Riepilogo della giornata ----------
@@ -1212,7 +1212,7 @@
       : r.tipo === 'rettifica' ? ['Correzione dell\'ufficio', ''] : ['Confermata', 'ok'];
     const tocca = righe.some(modificabileReg);
     return `${tocca ? '<p class="nota" style="margin:0 0 8px">Tocca una tua registrazione per <b>modificarla</b> o <b>eliminarla</b>.</p>' : ''}<ul class="lista registrazioni">${righe.map(r => { const [t, c] = etich(r); const m = modificabileReg(r); return `<li class="${r.annullata || r.stato === 'rifiutata' ? 'barrata' : ''}${m ? ' toccabile' : ''}"${m ? ` data-reg="${esc(String(r.id))}" role="button" tabindex="0"` : ''}>
-      <div class="chi"><b>${voceId == null ? esc(nomeVoce(r.voce_id)) + ' · ' : ''}${Number(r.quantita) > 0 && r.tipo === 'rettifica' ? '+' : ''}${num(r.quantita)} ${esc(umVoce(r.voce_id))}</b>
+      <div class="chi"><b>${voceId == null ? esc(nomeVoce(r.voce_id)) + ' · ' : ''}${Number(r.quantita) === 0 ? 'solo descrizione' : `${Number(r.quantita) > 0 && r.tipo === 'rettifica' ? '+' : ''}${num(r.quantita)} ${esc(umVoce(r.voce_id))}`}</b>
         <span class="stato">${esc(fmt.data(r.giorno))} · ${esc(r.chi || '')}${r.nota ? ' · ' + esc(r.nota) : ''}</span></div>
       <span class="etichetta-stato ${c}">${esc(t)}</span>${m ? '<span class="freccia-reg" aria-hidden="true">›</span>' : ''}</li>`; }).join('')}</ul>`;
   }
@@ -1259,7 +1259,8 @@
     };
     $('#m-ok', f.el).onclick = async () => {
       const n = leggiNumero(q.value), nota = $('#m-n', f.el).value.trim();
-      if (!(n > 0)) return avviso('Scrivi una quantità maggiore di zero. Per toglierla del tutto usa "Elimina".', { errore: true });
+      if (!(n >= 0)) return avviso('Scrivi la quantità (0 = resta solo la descrizione). Per toglierla del tutto usa "Elimina".', { errore: true });
+      if (n === 0 && !nota) return avviso('Con quantità 0 scrivi cosa avete fatto nella nota.', { errore: true });
       if (n === Number(r.quantita) && nota === (r.nota || '')) return f.chiudi();
       const b = $('#m-ok', f.el); b.disabled = true; b.textContent = 'Invio…';
       try {
@@ -1305,14 +1306,16 @@
       <div class="campo"><label for="r-q">Quanti ne avete fatti${um ? ' (' + um + ')' : ''}?</label>
         <div class="stepper"><button type="button" class="btn vuoto" data-d="-1" aria-label="Meno">−</button>
           <input id="r-q" inputmode="decimal" value="1" aria-label="Quantità"><button type="button" class="btn vuoto" data-d="1" aria-label="Più">+</button></div></div>
-      <div class="campo"><label for="r-n">Nota (facoltativa)</label><input id="r-n" placeholder="es. tratto km 12+300 – 12+340"></div>
+      <div class="campo"><label for="r-n">Cosa avete fatto (nota)</label><input id="r-n" placeholder="es. allineamento pali, tratto km 12+300 – 12+340"></div>
+      <p class="nota">Solo la descrizione, senza quantità? Metti <b>0</b> e scrivi cosa avete fatto: resta nel rapportino ma non conta nei metri eseguiti.</p>
       <button class="btn rosso grande" id="r-ok">Salva</button><button class="btn vuoto grande" id="r-no">Annulla</button>`);
     const q = $('#r-q', f.el);
     $$('[data-d]', f.el).forEach(b => b.onclick = () => { const n = leggiNumero(q.value) || 0; q.value = String(Math.max(0, n + Number(b.dataset.d))).replace('.', ','); });
     $('#r-no', f.el).onclick = f.chiudi;
     $('#r-ok', f.el).onclick = async () => {
       const n = leggiNumero(q.value);
-      if (!(n > 0)) return avviso('Scrivi una quantità maggiore di zero, es. 2 oppure 12,5.', { errore: true });
+      if (!(n >= 0)) return avviso('Scrivi la quantità, es. 2 oppure 12,5 (0 se scrivete solo cosa avete fatto).', { errore: true });
+      if (n === 0 && !$('#r-n', f.el).value.trim()) return avviso('Con quantità 0 scrivi cosa avete fatto nella nota.', { errore: true });
       const oltre = completo() && n > k.residui - k.attesa + 1e-9;
       if (oltre && !await conferma(`Così superate il previsto (residui ${num(Math.max(0, k.residui - k.attesa))} ${v.um || ''}). Mando la quantità all'ufficio come richiesta da approvare?`, 'Manda la richiesta')) return;
       const b = $('#r-ok', f.el); b.disabled = true; b.textContent = 'Invio…';
