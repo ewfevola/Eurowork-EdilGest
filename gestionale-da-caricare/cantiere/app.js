@@ -15,7 +15,7 @@
   // accesso completo (lo sceglie l'ufficio): senza, si vedono solo le cose caricate da sé (lo decide anche il database)
   const nomeUtente = id => (id && S.nomi[id]) || 'Un altro capocantiere';
   const completo = () => !!S.profilo && (S.profilo.ruolo === 'admin' || S.profilo.accesso_completo !== false);
-  const VERSIONE_APP = 'cantiere-v20';   // uguale a VERSIONE in sw.js: quando cambi l'app, aumentale tutte e due
+  const VERSIONE_APP = 'cantiere-v21';   // uguale a VERSIONE in sw.js: quando cambi l'app, aumentale tutte e due
   const fmt = {
     oggi: () => new Intl.DateTimeFormat('en-CA', { timeZone: FUSO }).format(new Date()),
     piuGiorni(d, n) { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); },
@@ -100,7 +100,6 @@
     pasti: '<path d="M7 2v20"/><path d="M4 2v6a3 3 0 0 0 6 0V2"/><path d="M17 22V2c-2.6 1.4-4 4.2-4 8.5h4"/>',
     spese: '<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z"/><path d="M9 7h6M9 11h6M9 15h3"/>',
     squadra: '<circle cx="8" cy="8" r="3"/><circle cx="17" cy="9" r="2.5"/><path d="M2.5 20a5.5 5.5 0 0 1 11 0"/><path d="M14 20a4 4 0 0 1 7.5-2"/>',
-    posizioni: '<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
     avanzamento: '<path d="M3 20h18"/><path d="M6 16v-5M11 16V8M16 16v-3M21 16V5"/>',
     dotazioni: '<path d="M12 3 5 6v5c0 4.4 3 8.4 7 10 4-1.6 7-5.6 7-10V6z"/><path d="m9 12 2 2 4-4"/>',
     note: '<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
@@ -118,7 +117,7 @@
   // ---------- Stato dell'app ----------
   const S = {
     profilo: null, cantieri: [], lavoratori: [], mezzi: [],
-    squadre: [], docScad: [], gps: [],
+    squadre: [], docScad: [],
     cantiereId: null, giorno: null,
     giornale: null, giornaliAltri: [], nomi: {}, timb: [], oreMezzi: [], docs: [],
     voci: [], registrazioni: [], inviate: [],
@@ -389,7 +388,6 @@
   ];
 
   const ALTRI = [
-    { k: 'posizioni', t: 'Dove sono i mezzi', s: () => ({ x: 'Posizione GPS' }) },
     { k: 'dotazioni', t: 'Dotazioni (DPI)', s: () => { const da = daVerificareOggi().length, e = S.mieSegnalazioni.filter(x => x.stato !== 'da_verificare' && !memo.leggi('esito-visto:' + x.id)).length;
       return e ? { allarme: true, x: `${e} ${e === 1 ? 'risposta' : 'risposte'} dall'ufficio` } : { x: da ? `${da} da verificare oggi` : 'Verifica e segnala' }; } }
   ];
@@ -1453,54 +1451,6 @@
     };
   }
 
-  // ---------- Dove sono i mezzi (GPS SafeFleet, tramite il gestionale) ----------
-  const minuti = v => v ? (Date.now() - new Date(v)) / 6e4 : Infinity;
-  function durata(v) { const m = minuti(v); if (m < 60) return Math.max(1, Math.round(m)) + ' min'; if (m < 48 * 60) return Math.round(m / 60) + ' ore'; return Math.round(m / 1440) + ' giorni'; }
-  function statoMezzo(p) {
-    if (!p || p.lat == null) return { classe: 'nessuno', testo: 'Nessuna posizione' };
-    const contatto = p.contatto_il || p.rilevato_il || p.aggiornato_il;
-    if (Number(p.velocita) > 3 && minuti(contatto) <= 60) return { classe: 'mov', testo: `In movimento · ${Math.round(p.velocita)} km/h` };
-    const da = p.rilevato_il && minuti(p.rilevato_il) >= 5 ? ' da ' + durata(p.rilevato_il) : '';
-    if (minuti(contatto) > 60) return { classe: 'vecchio', testo: `Fermo${da} · ultima posizione nota` };
-    return { classe: 'fermo', testo: 'Fermo' + da };
-  }
-  const distanzaKm = (a, b, c, d) => { const r = Math.PI / 180, x = (d - b) * r * Math.cos((a + c) / 2 * r), y = (c - a) * r; return Math.sqrt(x * x + y * y) * 6371; };
-  async function posizioniPagina() {
-    const el = pagina('Dove sono i mezzi', '<div class="caricamento" style="padding:30px 0">Carico le posizioni…</div>');
-    try { S.gps = await facoltativo('gps', () => db.lista('mezzi_gps', { sel: 'mezzo_id,lat,lng,velocita,stato,rilevato_il,contatto_il,indirizzo,aggiornato_il' })); } catch (e) { return errore(e); }
-    let io = null, cerca = '';
-    const disegnaGps = () => {
-      const perMezzo = new Map(S.gps.map(g => [g.mezzo_id, g]));
-      let righe = S.mezzi.map(m => ({ m, p: perMezzo.get(m.id) })).filter(x => x.p && x.p.lat != null);
-      const q = cerca.trim().toLowerCase();
-      if (q) righe = righe.filter(x => `${x.m.nome} ${x.m.targa || ''} ${x.p.indirizzo || ''}`.toLowerCase().includes(q));
-      if (io) righe.forEach(x => { x.km = distanzaKm(io.lat, io.lng, x.p.lat, x.p.lng); });
-      righe.sort((a, b) => io ? a.km - b.km : a.m.nome.localeCompare(b.m.nome));
-      const senza = S.mezzi.filter(m => m.tipo !== 'attrezzatura' && !(perMezzo.get(m.id) && perMezzo.get(m.id).lat != null)).length;
-      $('#g-lista', el).innerHTML = righe.length ? righe.map(({ m, p, km }) => { const st = statoMezzo(p); return `<li><div class="chi">
-          <b>${esc(m.nome)}${m.targa ? ` <span class="stato">${esc(m.targa)}</span>` : ''}</b>
-          <span class="gps-stato ${st.classe}"><i></i>${esc(st.testo)}</span>
-          ${p.indirizzo ? `<span class="stato">📍 ${esc(p.indirizzo)}</span>` : ''}
-          <span class="stato">Rilevato ${esc(durata(p.rilevato_il || p.aggiornato_il))} fa${km != null ? ` · a ${km < 1 ? Math.round(km * 1000) + ' m' : km.toLocaleString('it-IT', { maximumFractionDigits: 1 }) + ' km'} da te` : ''}</span></div>
-          <a class="btn vuoto piccolo" href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}" target="_blank" rel="noopener">Mappa</a></li>`; }).join('')
-        : `<li class="vuota">${q ? 'Nessun mezzo corrisponde.' : 'Nessuna posizione: l\'ufficio deve collegare il GPS (SafeFleet) nel gestionale.'}</li>`;
-      $('#g-nota', el).textContent = senza ? `${senza} mezzi senza GPS non compaiono.` : '';
-    };
-    el.innerHTML = `<div class="carica"><button class="btn vuoto" id="g-vicini">Ordina per distanza da me</button><button class="btn vuoto" id="g-agg">${svg(ICONE.aggiorna, 18)} Aggiorna</button></div>
-      <div class="campo"><label for="g-cerca">Cerca mezzo</label><input id="g-cerca" type="search" placeholder="Nome, targa o luogo" autocomplete="off"></div>
-      <ul class="lista" id="g-lista"></ul><p class="nota" id="g-nota"></p>
-      <p class="nota">Posizioni dal GPS SafeFleet, aggiornate dal gestionale dell'ufficio circa ogni minuto. "Mappa" apre Google Maps sul punto.</p>`;
-    disegnaGps();
-    $('#g-cerca', el).oninput = e => { cerca = e.target.value; disegnaGps(); };
-    $('#g-agg', el).onclick = () => posizioniPagina();
-    $('#g-vicini', el).onclick = () => {
-      if (!navigator.geolocation) return avviso('Questo telefono non dà la posizione.', { errore: true });
-      const b = $('#g-vicini', el); b.disabled = true; b.textContent = 'Rilevo la tua posizione…';
-      navigator.geolocation.getCurrentPosition(pos => { io = { lat: pos.coords.latitude, lng: pos.coords.longitude }; b.textContent = 'Ordinati per distanza'; disegnaGps(); },
-        () => { b.disabled = false; b.textContent = 'Ordina per distanza da me'; avviso('Posizione non disponibile.', { errore: true }); }, { timeout: 15000, maximumAge: 300000 });
-    };
-  }
-
   // ---------- Lettura del testo dalle foto (Tesseract, gratuito) ----------
   // lettura delle foto sul telefono (Tesseract, gratuito): la prima volta scarica il dizionario italiano, poi resta sul telefono
   let tesseract = null;
@@ -1527,7 +1477,7 @@
     materiali: testoGiornale('materiali', 'Materiali e attrezzature', 'Materiali e attrezzature arrivati o usati', 'es. Arrivati 40 paletti C120, usati 25 sacchi di cemento, noleggiato un generatore'),
     note: testoGiornale('note', 'Note e problemi', 'Visite, imprevisti, guasti, richieste all\'ufficio', 'es. Visita del direttore lavori alle 10. Escavatore perde olio.'),
     foto: fotoPagina, documenti: documentiPagina, spese: spesePagina, pasti: pastiPagina, riepilogo,
-    avanzamento: avanzamentoPagina, posizioni: posizioniPagina, dotazioni: dotazioniPagina
+    avanzamento: avanzamentoPagina, dotazioni: dotazioniPagina
   };
 
   avvio();
