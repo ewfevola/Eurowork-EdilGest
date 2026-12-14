@@ -15,7 +15,7 @@
   // accesso completo (lo sceglie l'ufficio): senza, si vedono solo le cose caricate da sé (lo decide anche il database)
   const nomeUtente = id => (id && S.nomi[id]) || 'Un altro capocantiere';
   const completo = () => !!S.profilo && (S.profilo.ruolo === 'admin' || S.profilo.accesso_completo !== false);
-  const VERSIONE_APP = 'cantiere-v19';   // uguale a VERSIONE in sw.js: quando cambi l'app, aumentale tutte e due
+  const VERSIONE_APP = 'cantiere-v20';   // uguale a VERSIONE in sw.js: quando cambi l'app, aumentale tutte e due
   const fmt = {
     oggi: () => new Intl.DateTimeFormat('en-CA', { timeZone: FUSO }).format(new Date()),
     piuGiorni(d, n) { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); },
@@ -261,7 +261,7 @@
     const p = S.profilo;
     const [cantieri, lavoratori, mezzi] = await Promise.all([
       conCopia('cantieri', () => db.lista('cantieri', { sel: 'id,codice,nome,comune,indirizzo,responsabile_id,stato', eq: { stato: 'aperto' }, ordina: 'nome' })),
-      conCopia('lavoratori', () => db.lista('lavoratori_base', { eq: { attivo: true }, ordina: 'cognome,nome' })),
+      conCopia('lavoratori', () => db.lista('lavoratori_base', { sel: 'id,cognome,nome,attivo', eq: { attivo: true }, ordina: 'cognome,nome' })),
       conCopia('mezzi', () => db.lista('mezzi_base', { eq: { attivo: true }, ordina: 'nome' }))
     ]);
     // I cantieri di cui sono responsabile vengono per primi.
@@ -651,7 +651,7 @@
         if (dentro) st = `<span class="stato ${altrove ? '' : 'dentro'}">Entrato alle ${esc(u.ora_locale)}${altrove ? ' · ' + esc(u.cantiere) : ''}</span>`;
         else if (u) st = `<span class="stato">Uscito alle ${esc(u.ora_locale)}</span>`;
         const tipo = dentro && !altrove ? 'uscita' : 'entrata';
-        return `<li><div class="chi"><b>${esc(l.cognome)} ${esc(l.nome)}${capo(l.id) ? ' <span class="capo">caposquadra</span>' : ''}</b>${l.mansione || l.qualifica ? `<span class="stato">${esc(l.mansione || l.qualifica)}</span>` : ''}${st}</div>
+        return `<li><div class="chi"><b>${esc(l.cognome)} ${esc(l.nome)}${capo(l.id) ? ' <span class="capo">caposquadra</span>' : ''}</b>${st}</div>
           <button class="btn ${tipo === 'uscita' ? 'vuoto' : 'rosso'} piccolo" data-lav="${l.id}" data-tipo="${tipo}">${tipo === 'entrata' ? 'Entrata' : 'Uscita'}</button></li>`;
       }
     }
