@@ -15,7 +15,7 @@
   // accesso completo (lo sceglie l'ufficio): senza, si vedono solo le cose caricate da sé (lo decide anche il database)
   const nomeUtente = id => (id && S.nomi[id]) || 'Un altro capocantiere';
   const completo = () => !!S.profilo && (S.profilo.ruolo === 'admin' || S.profilo.accesso_completo !== false);
-  const VERSIONE_APP = 'cantiere-v22';   // uguale a VERSIONE in sw.js: quando cambi l'app, aumentale tutte e due
+  const VERSIONE_APP = 'cantiere-v23';   // uguale a VERSIONE in sw.js: quando cambi l'app, aumentale tutte e due
   const fmt = {
     oggi: () => new Intl.DateTimeFormat('en-CA', { timeZone: FUSO }).format(new Date()),
     piuGiorni(d, n) { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); },
@@ -1176,17 +1176,17 @@
     const tot = voci.length, finite = voci.filter(v => contiVoce(v).residui <= 0).length;
     const el = pagina('Lavorazioni eseguite', `${avvisoLettura()}
       ${!voci.length ? `<p class="vuota">Per questo cantiere non ci sono ancora voci da eseguire.<br>L'ufficio le collega dal preventivo accettato, nel gestionale.</p>` : `
-      <p class="nota" style="margin:0 0 12px">${completo() ? `${finite} di ${tot} ${tot === 1 ? 'voce completata' : 'voci completate'}. ` : ''}Tocca <b>Registra</b> per segnare quanto avete fatto ${eOggi() ? 'oggi' : 'in questa giornata'}: l'ufficio la controlla e la accetta.</p>
+      <p class="nota" style="margin:0 0 12px">${`${finite} di ${tot} ${tot === 1 ? 'voce completata' : 'voci completate'}. `}Tocca <b>Registra</b> per segnare quanto avete fatto ${eOggi() ? 'oggi' : 'in questa giornata'}: l'ufficio la controlla e la accetta.</p>
       <div class="voci">${voci.map(v => { const k = contiVoce(v); return `<section class="pannello voce ${k.residui <= 0 ? 'finita' : ''}">
         <div class="voce-testa"><b>${esc(v.descrizione)}</b>${v.codice ? `<span class="nota">${esc(v.codice)}</span>` : ''}</div>
-        ${completo() ? `<div class="voce-numeri">
+        ${`<div class="voce-numeri">
           <div><small>Previsti</small><b>${num(k.prev)}</b></div>
           <div><small>Eseguiti</small><b>${num(k.fatti)}</b></div>
           <div><small>Residui</small><b class="${k.residui < 0 ? 'oltre' : ''}">${num(k.residui)}</b></div>
           <div class="um">${esc(v.um || '')}</div>
         </div>
         <div class="barra-avanz"><i style="width:${k.perc}%"></i></div>
-        ${k.attesa ? `<p class="in-attesa">⏳ ${num(k.attesa)} ${esc(v.um || '')} da accettare in ufficio</p>` : ''}` : `<p class="nota" style="margin:4px 0 0">Unità di misura: ${esc(v.um || '—')}</p>`}
+        ${k.attesa ? `<p class="in-attesa">⏳ ${num(k.attesa)} ${esc(v.um || '')} da accettare in ufficio</p>` : ''}`}
         <div class="voce-azioni">${ed ? `<button class="btn rosso" data-registra="${v.id}">+ Registra</button>` : ''}<button class="btn vuoto" data-storia="${v.id}">Registrazioni</button></div>
       </section>`; }).join('')}</div>`}
       <h2 style="font-size:16px;margin-top:18px">Ultime registrazioni</h2>${elencoRegistrazioni(null, 15)}`);
@@ -1294,7 +1294,7 @@
   function storiaVoce(v) {
     if (!v) return;
     const k = contiVoce(v);
-    const f = foglio(`<h2>${esc(v.descrizione)}</h2>${completo() ? `<p class="nota">Previsti ${num(k.prev)} · eseguiti ${num(k.fatti)} · residui ${num(k.residui)} ${esc(v.um || '')}</p>` : ''}
+    const f = foglio(`<h2>${esc(v.descrizione)}</h2><p class="nota">Previsti ${num(k.prev)} · eseguiti ${num(k.fatti)} · residui ${num(k.residui)} ${esc(v.um || '')}</p>
       ${elencoRegistrazioni(v.id)}<p class="nota">Le registrazioni di altri o dell'ufficio, e quelle di un mese già chiuso con il SAL, le corregge solo l'ufficio.</p>`);
     collegaRegistrazioni(f.el, f.chiudi);
   }
@@ -1302,7 +1302,7 @@
     if (!v) return;
     const k = contiVoce(v), um = esc(v.um || '');
     const f = foglio(`<h2>${esc(v.descrizione)}</h2>
-      <p class="nota">Giornata: <b>${esc(fmt.dataLunga(S.giorno))}</b>${completo() ? ` · residui ${num(k.residui)} ${um}` : ''}</p>
+      <p class="nota">Giornata: <b>${esc(fmt.dataLunga(S.giorno))}</b> · residui ${num(k.residui)} ${um}</p>
       <div class="campo"><label for="r-q">Quanti ne avete fatti${um ? ' (' + um + ')' : ''}?</label>
         <div class="stepper"><button type="button" class="btn vuoto" data-d="-1" aria-label="Meno">−</button>
           <input id="r-q" inputmode="decimal" value="1" aria-label="Quantità"><button type="button" class="btn vuoto" data-d="1" aria-label="Più">+</button></div></div>
@@ -1316,7 +1316,7 @@
       const n = leggiNumero(q.value);
       if (!(n >= 0)) return avviso('Scrivi la quantità, es. 2 oppure 12,5 (0 se scrivete solo cosa avete fatto).', { errore: true });
       if (n === 0 && !$('#r-n', f.el).value.trim()) return avviso('Con quantità 0 scrivi cosa avete fatto nella nota.', { errore: true });
-      const oltre = completo() && n > k.residui - k.attesa + 1e-9;
+      const oltre = n > k.residui - k.attesa + 1e-9;
       if (oltre && !await conferma(`Così superate il previsto (residui ${num(Math.max(0, k.residui - k.attesa))} ${v.um || ''}). Mando la quantità all'ufficio come richiesta da approvare?`, 'Manda la richiesta')) return;
       const b = $('#r-ok', f.el); b.disabled = true; b.textContent = 'Invio…';
       try {
