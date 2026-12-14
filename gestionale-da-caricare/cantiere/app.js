@@ -12,7 +12,10 @@
   const app = () => $('#app');
 
   const FUSO = 'Europe/Rome';
-  const VERSIONE_APP = 'cantiere-v17';   // uguale a VERSIONE in sw.js: quando cambi l'app, aumentale tutte e due
+  // accesso completo (lo sceglie l'ufficio): senza, si vedono solo le cose caricate da sé (lo decide anche il database)
+  const nomeUtente = id => (id && S.nomi[id]) || 'Un altro capocantiere';
+  const completo = () => !!S.profilo && (S.profilo.ruolo === 'admin' || S.profilo.accesso_completo !== false);
+  const VERSIONE_APP = 'cantiere-v18';   // uguale a VERSIONE in sw.js: quando cambi l'app, aumentale tutte e due
   const fmt = {
     oggi: () => new Intl.DateTimeFormat('en-CA', { timeZone: FUSO }).format(new Date()),
     piuGiorni(d, n) { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); },
@@ -118,7 +121,7 @@
     profilo: null, cantieri: [], lavoratori: [], mezzi: [],
     squadre: [], docScad: [], gps: [], docPer: null,
     cantiereId: null, giorno: null,
-    giornale: null, timb: [], oreMezzi: [], docs: [],
+    giornale: null, giornaliAltri: [], nomi: {}, timb: [], oreMezzi: [], docs: [],
     voci: [], registrazioni: [], inviate: [],
     dotazioni: [], mieSegnalazioni: [], verificheOggi: [], kit: [], dotMancante: false,
     offline: false
@@ -286,14 +289,18 @@
     if (!S.cantiereId) { S.giornale = null; S.timb = []; S.oreMezzi = []; S.docs = []; return; }
     const c = S.cantiereId, g = S.giorno, k = `${c}:${g}`;
     const [gior, timb, ore, docs] = await Promise.all([
-      conCopia('giornale:' + k, () => db.lista('giornale', { eq: { cantiere_id: c, giorno: g }, limite: 1 })),
+      conCopia('giornale:' + k, () => db.lista('giornale', { eq: { cantiere_id: c, giorno: g }, ordina: 'id' })),
       conCopia('timb:' + g, () => db.lista('v_timbrature', { eq: { giorno: g, annullata: false }, ordina: 'ora' })),
       conCopia('ore:' + k, () => db.lista('ore_mezzi', { eq: { cantiere_id: c, giorno: g }, ordina: 'id' })),
       conCopia('docs:' + k, () => db.lista('documenti', { eq: { cantiere_id: c, giorno: g }, ordina: 'creato_il' }))
     ]);
-    S.giornale = gior[0] || null; S.timb = timb; S.oreMezzi = ore; S.docs = docs;
+    // il rapportino è di ciascuno: si scrive il proprio; chi ha l'accesso completo vede anche quelli degli altri
+    const mio = gior.find(x => x.compilato_da === io()) || null;
+    S.giornale = mio || null; S.giornaliAltri = gior.filter(x => x !== mio); S.timb = timb;
+    const ignoti = [...new Set(S.giornaliAltri.map(x => x.compilato_da).filter(x => x && !S.nomi[x]))];
+    if (ignoti.length) { try { for (const r of await db.rpc('app_nomi', { p_ids: ignoti }) || []) S.nomi[r.id] = r.nome; } catch {} } S.oreMezzi = ore; S.docs = docs;
     // pranzi e cene segnati da me in questo cantiere e giorno (se nel cloud manca la tabella: nessuno)
-    S.pasti = await facoltativo('pasti:' + k, () => db.lista('app_pasti', { sel: 'id,giorno,tipo,importo,pagata_da,note,foto_documento_id,creato_il', eq: { cantiere_id: c, giorno: g, creato_da: io() }, ordina: 'id' })).catch(() => []);
+    S.pasti = await facoltativo('pasti:' + k, () => db.lista('app_pasti', { sel: 'id,giorno,tipo,importo,pagata_da,note,foto_documento_id,creato_il', eq: completo() ? { cantiere_id: c, giorno: g } : { cantiere_id: c, giorno: g, creato_da: io() }, ordina: 'id' })).catch(() => []);
     await caricaAvanzamento();
   }
   // Voci del preventivo da eseguire in questo cantiere: SOLO descrizioni e quantità (nessun prezzo arriva al telefono).
@@ -588,7 +595,7 @@
   function profilo() {
     const p = S.profilo;
     const f = foglio(`<h2>${esc(p.nome || 'Profilo')}</h2>
-      <p class="nota">${esc(p.email)}<br>Ruolo: ${p.ruolo === 'admin' ? 'ufficio (amministratore)' : 'capocantiere'}<br>Versione dell'app: <b>${esc(VERSIONE_APP.replace('cantiere-', ''))}</b></p>
+      <p class="nota">${esc(p.email)}<br>Ruolo: ${p.ruolo === 'admin' ? 'ufficio (amministratore)' : 'capocantiere'}<br>Accesso: <b>${completo() ? 'completo' : 'vedi solo le cose che carichi tu'}</b><br>Versione dell'app: <b>${esc(VERSIONE_APP.replace('cantiere-', ''))}</b></p>
       <button class="btn vuoto grande" id="p-ricarica">Aggiorna l'app</button>
       <button class="btn rosso grande" id="p-esci">Esci</button>`);
     $('#p-ricarica', f.el).onclick = async () => {
@@ -758,10 +765,10 @@
   // per la coda: il giornale di un altro giorno/cantiere si cerca e si aggiorna (o si crea)
   async function salvaGiornaleSu(campi, cantiereId, giorno) {
     if (cantiereId === S.cantiereId && giorno === S.giorno) return salvaGiornaleOra(campi);
-    const [g] = await db.lista('giornale', { eq: { cantiere_id: cantiereId, giorno }, limite: 1 });
+    const [g] = await db.lista('giornale', { eq: { cantiere_id: cantiereId, giorno, compilato_da: io() }, limite: 1 });
     if (g) return db.aggiorna('giornale', g.id, { ...campi, aggiornato_il: new Date().toISOString() });
     try { return await db.inserisci('giornale', { ...campi, cantiere_id: cantiereId, giorno }); }
-    catch (e) { if (e.codice !== '23505') throw e; const [g2] = await db.lista('giornale', { eq: { cantiere_id: cantiereId, giorno }, limite: 1 }); return db.aggiorna('giornale', g2.id, { ...campi, aggiornato_il: new Date().toISOString() }); }
+    catch (e) { if (e.codice !== '23505') throw e; const [g2] = await db.lista('giornale', { eq: { cantiere_id: cantiereId, giorno, compilato_da: io() }, limite: 1 }); return db.aggiorna('giornale', g2.id, { ...campi, aggiornato_il: new Date().toISOString() }); }
   }
   async function salvaGiornale(campi) {
     const r = await oraOInCoda({ tipo: 'giornale', dati: campi, cantiereId: S.cantiereId, giorno: S.giorno });
@@ -779,7 +786,7 @@
       catch (e) {
         if (e.codice !== '23505') throw e;
         // L'ufficio (o un collega) l'ha appena creata: aggiorno quella.
-        const [g] = await db.lista('giornale', { eq: { cantiere_id: S.cantiereId, giorno: S.giorno }, limite: 1 });
+        const [g] = await db.lista('giornale', { eq: { cantiere_id: S.cantiereId, giorno: S.giorno, compilato_da: io() }, limite: 1 });
         S.giornale = await db.aggiorna('giornale', g.id, { ...campi, aggiornato_il: new Date().toISOString() });
       }
     }
@@ -1163,6 +1170,10 @@
         <dt>Lavorazioni extra</dt><dd>${esc(gv('lavorazioni')) || '—'}</dd>
         <dt>Note e problemi</dt><dd>${esc(gv('note')) || '—'}</dd>
       </dl></div>
+      ${(S.giornaliAltri || []).length ? `<h2 style="font-size:16px;margin-top:18px">Rapportini scritti da altri</h2>${S.giornaliAltri.map(g => `<div class="pannello riepilogo"><dl>
+        <dt>Scritto da</dt><dd><b>${esc(nomeUtente(g.compilato_da))}</b></dd>
+        ${[['meteo', 'Meteo'], ['materiali', 'Materiali e attrezzature'], ['lavorazioni', 'Lavorazioni extra'], ['note', 'Note e problemi']].filter(([k]) => g[k]).map(([k, t]) => `<dt>${t}</dt><dd>${esc(g[k])}</dd>`).join('')}
+      </dl></div>`).join('')}` : ''}
       <p class="nota">Tutto è già nel gestionale: l'ufficio lo trova nel Rapportino dei lavori. Se vuoi, avvisa l'ufficio con un messaggio.</p>
       <button class="btn rosso grande" id="b-invia">Invia il riepilogo (WhatsApp, email…)</button>`);
     $('#b-invia', el).onclick = async () => {
@@ -1189,17 +1200,17 @@
     const tot = voci.length, finite = voci.filter(v => contiVoce(v).residui <= 0).length;
     const el = pagina('Lavorazioni eseguite', `${avvisoLettura()}
       ${!voci.length ? `<p class="vuota">Per questo cantiere non ci sono ancora voci da eseguire.<br>L'ufficio le collega dal preventivo accettato, nel gestionale.</p>` : `
-      <p class="nota" style="margin:0 0 12px">${finite} di ${tot} ${tot === 1 ? 'voce completata' : 'voci completate'}. Tocca <b>Registra</b> per segnare quanto avete fatto ${eOggi() ? 'oggi' : 'in questa giornata'}.</p>
+      <p class="nota" style="margin:0 0 12px">${completo() ? `${finite} di ${tot} ${tot === 1 ? 'voce completata' : 'voci completate'}. ` : ''}Tocca <b>Registra</b> per segnare quanto avete fatto ${eOggi() ? 'oggi' : 'in questa giornata'}: l'ufficio la controlla e la accetta.</p>
       <div class="voci">${voci.map(v => { const k = contiVoce(v); return `<section class="pannello voce ${k.residui <= 0 ? 'finita' : ''}">
         <div class="voce-testa"><b>${esc(v.descrizione)}</b>${v.codice ? `<span class="nota">${esc(v.codice)}</span>` : ''}</div>
-        <div class="voce-numeri">
+        ${completo() ? `<div class="voce-numeri">
           <div><small>Previsti</small><b>${num(k.prev)}</b></div>
           <div><small>Eseguiti</small><b>${num(k.fatti)}</b></div>
           <div><small>Residui</small><b class="${k.residui < 0 ? 'oltre' : ''}">${num(k.residui)}</b></div>
           <div class="um">${esc(v.um || '')}</div>
         </div>
         <div class="barra-avanz"><i style="width:${k.perc}%"></i></div>
-        ${k.attesa ? `<p class="in-attesa">⏳ ${num(k.attesa)} ${esc(v.um || '')} in attesa di conferma dell'ufficio</p>` : ''}
+        ${k.attesa ? `<p class="in-attesa">⏳ ${num(k.attesa)} ${esc(v.um || '')} da accettare in ufficio</p>` : ''}` : `<p class="nota" style="margin:4px 0 0">Unità di misura: ${esc(v.um || '—')}</p>`}
         <div class="voce-azioni">${ed ? `<button class="btn rosso" data-registra="${v.id}">+ Registra</button>` : ''}<button class="btn vuoto" data-storia="${v.id}">Registrazioni</button></div>
       </section>`; }).join('')}</div>`}
       <h2 style="font-size:16px;margin-top:18px">Ultime registrazioni</h2>${elencoRegistrazioni(null, 15)}`);
@@ -1221,7 +1232,7 @@
     const etich = r => r.annullata ? [/^Eliminata dal cantiere/.test(r.motivo || '') ? 'Eliminata' : /^Modificata dal cantiere/.test(r.motivo || '') ? 'Modificata (vedi la riga nuova)' : 'Annullata dall\'ufficio', 'annullata']
       : r.esito_modifica ? [r.esito_modifica.replace(/^Non fatta/, 'Modifica non fatta'), 'annullata']
       : inModifica(r) ? [inModifica(r), 'attesa'] : r.stato === 'telefono' ? ['Sul telefono: parte appena c\'è campo', 'attesa'] : r.stato === 'invio' ? ['In invio all\'ufficio', 'attesa']
-      : r.stato === 'da_approvare' ? ['Oltre il previsto: in attesa dell\'ufficio', 'attesa'] : r.stato === 'rifiutata' ? ['Non accettata dall\'ufficio', 'annullata']
+      : r.stato === 'da_approvare' ? ['Da accettare in ufficio', 'attesa'] : r.stato === 'rifiutata' ? ['Non accettata dall\'ufficio', 'annullata']
       : r.tipo === 'rettifica' ? ['Correzione dell\'ufficio', ''] : ['Confermata', 'ok'];
     const tocca = righe.some(modificabileReg);
     return `${tocca ? '<p class="nota" style="margin:0 0 8px">Tocca una tua registrazione per <b>modificarla</b> o <b>eliminarla</b>.</p>' : ''}<ul class="lista registrazioni">${righe.map(r => { const [t, c] = etich(r); const m = modificabileReg(r); return `<li class="${r.annullata || r.stato === 'rifiutata' ? 'barrata' : ''}${m ? ' toccabile' : ''}"${m ? ` data-reg="${esc(String(r.id))}" role="button" tabindex="0"` : ''}>
@@ -1306,7 +1317,7 @@
   function storiaVoce(v) {
     if (!v) return;
     const k = contiVoce(v);
-    const f = foglio(`<h2>${esc(v.descrizione)}</h2><p class="nota">Previsti ${num(k.prev)} · eseguiti ${num(k.fatti)} · residui ${num(k.residui)} ${esc(v.um || '')}</p>
+    const f = foglio(`<h2>${esc(v.descrizione)}</h2>${completo() ? `<p class="nota">Previsti ${num(k.prev)} · eseguiti ${num(k.fatti)} · residui ${num(k.residui)} ${esc(v.um || '')}</p>` : ''}
       ${elencoRegistrazioni(v.id)}<p class="nota">Le registrazioni di altri o dell'ufficio, e quelle di un mese già chiuso con il SAL, le corregge solo l'ufficio.</p>`);
     collegaRegistrazioni(f.el, f.chiudi);
   }
@@ -1314,7 +1325,7 @@
     if (!v) return;
     const k = contiVoce(v), um = esc(v.um || '');
     const f = foglio(`<h2>${esc(v.descrizione)}</h2>
-      <p class="nota">Giornata: <b>${esc(fmt.dataLunga(S.giorno))}</b> · residui ${num(k.residui)} ${um}</p>
+      <p class="nota">Giornata: <b>${esc(fmt.dataLunga(S.giorno))}</b>${completo() ? ` · residui ${num(k.residui)} ${um}` : ''}</p>
       <div class="campo"><label for="r-q">Quanti ne avete fatti${um ? ' (' + um + ')' : ''}?</label>
         <div class="stepper"><button type="button" class="btn vuoto" data-d="-1" aria-label="Meno">−</button>
           <input id="r-q" inputmode="decimal" value="1" aria-label="Quantità"><button type="button" class="btn vuoto" data-d="1" aria-label="Più">+</button></div></div>
@@ -1326,7 +1337,7 @@
     $('#r-ok', f.el).onclick = async () => {
       const n = leggiNumero(q.value);
       if (!(n > 0)) return avviso('Scrivi una quantità maggiore di zero, es. 2 oppure 12,5.', { errore: true });
-      const oltre = n > k.residui - k.attesa + 1e-9;
+      const oltre = completo() && n > k.residui - k.attesa + 1e-9;
       if (oltre && !await conferma(`Così superate il previsto (residui ${num(Math.max(0, k.residui - k.attesa))} ${v.um || ''}). Mando la quantità all'ufficio come richiesta da approvare?`, 'Manda la richiesta')) return;
       const b = $('#r-ok', f.el); b.disabled = true; b.textContent = 'Invio…';
       try {
@@ -1334,7 +1345,7 @@
         f.chiudi();
         if (!(r && r.inCoda)) await caricaAvanzamento().catch(() => {});
         avanzamentoPagina();
-        avviso(r && r.inCoda ? 'Quantità salvata sul telefono: parte appena c\'è campo' : oltre ? 'Richiesta mandata: l\'ufficio deve approvarla' : 'Quantità registrata');
+        avviso(r && r.inCoda ? 'Quantità salvata sul telefono: parte appena c\'è campo' : 'Quantità mandata: l\'ufficio la controlla e la accetta');
       } catch (err) { b.disabled = false; b.textContent = 'Salva'; errore(err); }
     };
   }
