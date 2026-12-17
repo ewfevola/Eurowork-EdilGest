@@ -15,7 +15,7 @@
   // accesso completo (lo sceglie l'ufficio): senza, si vedono solo le cose caricate da sé (lo decide anche il database)
   const nomeUtente = id => (id && S.nomi[id]) || 'Un altro capocantiere';
   const completo = () => !!S.profilo && (S.profilo.ruolo === 'admin' || S.profilo.accesso_completo !== false);
-  const VERSIONE_APP = 'cantiere-v23';   // uguale a VERSIONE in sw.js: quando cambi l'app, aumentale tutte e due
+  const VERSIONE_APP = 'cantiere-v24';   // uguale a VERSIONE in sw.js: quando cambi l'app, aumentale tutte e due
   const fmt = {
     oggi: () => new Intl.DateTimeFormat('en-CA', { timeZone: FUSO }).format(new Date()),
     piuGiorni(d, n) { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); },
@@ -219,12 +219,27 @@
       const email = $('#a-email').value.trim(), pw = $('#a-pw').value;
       if (!email || !pw) return avviso('Scrivi email e password.', { errore: true });
       b.disabled = true; b.textContent = 'Accesso…';
-      try { await db.accedi(email, pw); entra(); }
+      try { await db.accedi(email, pw); entra(true); }
       catch (err) { errore(err); b.disabled = false; b.textContent = 'Accedi'; }
     });
   }
 
-  async function entra() {
+  // Accessi: il gestionale (Altro → Accessi) vede chi entra, apre o esce dall'app. Mai bloccante.
+  const dispositivo = () => {
+    const ua = navigator.userAgent || '';
+    const so = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'iPad' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'Mac' : '';
+    const inst = window.matchMedia && matchMedia('(display-mode: standalone)').matches ? 'app installata' : /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'browser';
+    return [so, inst].filter(Boolean).join(' · ');
+  };
+  let ultimoSegno = 0;
+  function segnaAccesso(evento) {
+    if (evento === 'apertura' && Date.now() - ultimoSegno < 10 * 60e3) return;   // il server ne tiene una ogni 30 minuti
+    ultimoSegno = Date.now();
+    try { db.rpc('app_segna_accesso', { p_app: 'cantiere', p_evento: evento, p_dispositivo: dispositivo() }).catch(() => {}); } catch {}
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.profilo) segnaAccesso('apertura'); });
+
+  async function entra(nuovoAccesso) {
     app().innerHTML = '<div class="caricamento">Caricamento dei cantieri…</div>';
     try {
       const [p] = await conCopia('profilo', () => db.lista('profili', { eq: { id: db.utente.id }, limite: 1 }));
@@ -236,6 +251,7 @@
         return;
       }
       S.profilo = p;
+      segnaAccesso(nuovoAccesso === true ? 'accesso' : 'apertura');
       await caricaElenchi();
       await caricaSquadre();
       const salvato = Number(memo.leggi('cantiere'));
@@ -583,6 +599,7 @@
     $('#p-esci', f.el).onclick = async () => {
       f.chiudi();
       if (!await conferma('Vuoi uscire dall\'app?', 'Esci')) return;
+      try { await db.rpc('app_segna_accesso', { p_app: 'cantiere', p_evento: 'uscita', p_dispositivo: dispositivo() }); } catch {}
       await db.esci();
       Object.keys(localStorage).filter(k => k.startsWith('copia:')).forEach(k => localStorage.removeItem(k));
       accesso();
